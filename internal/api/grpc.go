@@ -108,7 +108,7 @@ func NewGRPC(deps GRPCDeps) (*grpc.Server, error) {
 	thawrv1.RegisterControlServer(srv, &controlServer{deps: deps})
 	if deps.Relay != nil {
 		rd := *deps.Relay
-		if rd.Relays == nil || rd.NetMaps == nil || rd.Sync == nil {
+		if rd.Relays == nil || rd.NetMaps == nil || rd.Sync == nil || rd.Peers == nil {
 			return nil, fmt.Errorf("api: the relay service needs Relays, NetMaps and Sync")
 		}
 		if rd.Logger == nil {
@@ -270,9 +270,32 @@ func (s *controlServer) ReportEndpoints(ctx context.Context, req *thawrv1.Endpoi
 	if req.GetListenPort() > 65535 {
 		return nil, status.Error(codes.InvalidArgument, "listen_port out of range")
 	}
+	home := req.GetHomeRelay()
+	if home != "" {
+		// Checked before anything is stored, so a refused report leaves
+		// the previous one standing as a whole.
+		if !me.RelayCapable {
+			return nil, status.Error(codes.InvalidArgument, "home_relay: this client did not say it can use relay nodes")
+		}
+		known := false
+		if s.deps.Relay != nil && len(home) <= maxRelayIDLen {
+			var err error
+			if known, err = s.deps.Relay.Relays.Known(ctx, home); err != nil {
+				s.deps.Logger.Error("look up home relay", "peer_id", me.ID, "err", err)
+				return nil, status.Error(codes.Internal, "internal error")
+			}
+		}
+		if !known {
+			return nil, status.Error(codes.InvalidArgument, "home_relay: unknown relay")
+		}
+	}
 	changed, err := s.deps.Endpoints.Set(me.ID, eps, req.GetSymmetric(), uint16(req.GetListenPort())) //nolint:gosec // range-checked above
 	if err != nil {
 		return nil, s.toStatus(err)
+	}
+	if s.deps.Endpoints.SetHomeRelay(me.ID, home) {
+		s.deps.Logger.Debug("home relay changed", "peer", me.Name, "relay_id", home)
+		changed = true
 	}
 	if changed {
 		s.deps.Logger.Debug("endpoints updated", "peer", me.Name, "count", len(eps), "symmetric", req.GetSymmetric())

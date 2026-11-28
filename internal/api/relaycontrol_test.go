@@ -79,11 +79,12 @@ func newRelayCtlEnvWith(t *testing.T, wrap func(PeerOps) PeerOps) *relayCtlEnv {
 	endpoints := control.NewEndpointTable(now)
 	hubInfo := control.HubConfig{PublicKey: testHubKey, Endpoint: "vpn:51820", Address: netip.MustParseAddr("100.64.0.1"), Overlay: overlay}
 	// OwnerVisibility: peers of one owner see each other, nobody else.
-	builder := control.NewNetMapBuilder(st, control.OwnerVisibility{}, endpoints, hub, hubInfo, hub.Generation).WithRelayTickets(relays)
+	builder := control.NewNetMapBuilder(st, control.OwnerVisibility{}, endpoints, hub, hubInfo, hub.Generation).WithWants(hub).WithRelayTickets(relays)
 	srv, err := NewGRPC(GRPCDeps{
 		Enroller: enroller, Hub: HubInfo{PublicKey: testHubKey, Endpoint: "vpn:51820", Overlay: overlay}, Logger: quiet,
 		NodeAuth: registry, NetMaps: builder, Sync: hub, Peers: wrap(registry), Endpoints: endpoints, Paths: control.NewPathTable(now),
-		Relay: &RelayDeps{Relays: relays, NetMaps: builder, Sync: hub, MaxBytesPerSecond: 4096, Version: "9.9.9"},
+		Relay: &RelayDeps{Relays: relays, NetMaps: builder, Sync: hub, Peers: control.NewKeyVisibility(st, control.OwnerVisibility{}, hub.Generation),
+			MaxBytesPerSecond: 4096, Version: "9.9.9"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -756,5 +757,213 @@ func TestSyncEndsWhenCapabilityNotRecorded(t *testing.T) {
 	}
 	if nm, err := recvMap(t, stream); status.Code(err) != codes.Unavailable {
 		t.Errorf("sync with a failed capability write: %+v %v", nm, err)
+	}
+}
+
+// device is an enrolled peer with what a test needs to act as it.
+type device struct {
+	id     string
+	secret string
+	key    wg.Key
+}
+
+func (e *relayCtlEnv) device(owner, hostname string, relayNodes bool) device {
+	e.t.Helper()
+	ctx := context.Background()
+	tok, err := e.tokens.Create(ctx, e.admin, control.TokenRequest{OwnerName: owner, Kind: "human"})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	key, err := wg.GenerateKey()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	resp, err := e.control.Enroll(ctx, &thawrv1.EnrollRequest{Token: tok.Secret, PublicKey: key.PublicKey().String(), Hostname: hostname,
+		ClientVersion: "0.2.0", RelayNodes: relayNodes})
+	if err != nil {
+		e.t.Fatalf("enroll %s: %v", hostname, err)
+	}
+	return device{id: resp.GetPeerId(), secret: resp.GetNodeSecret(), key: key.PublicKey()}
+}
+
+// sync opens the device's netmap stream and returns it with the first
+// netmap.
+func (e *relayCtlEnv) sync(d device, relayNodes bool) (grpc.ServerStreamingClient[thawrv1.NetMap], *thawrv1.NetMap) {
+	e.t.Helper()
+	ctx, cancel := context.WithCancel(authCtx(d.secret))
+	e.t.Cleanup(cancel)
+	stream, err := e.control.Sync(ctx, &thawrv1.SyncRequest{RelayNodes: relayNodes})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	nm, err := recvMap(e.t, stream)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return stream, nm
+}
+
+func netPeer(nm *thawrv1.NetMap, id string) *thawrv1.NetPeer {
+	for _, p := range nm.GetPeers() {
+		if p.GetId() == id {
+			return p
+		}
+	}
+	return nil
+}
+
+// TestReportHomeRelay: a device names its home relay with its endpoint
+// report; peers that can use the relay see it, and a report naming a
+// relay the device may not name is refused as a whole.
+func TestReportHomeRelay(t *testing.T) {
+	env := newRelayCtlEnv(t)
+	reg := env.register("riyadh-1")
+	env.attach(reg.GetRelaySecret())
+	env.waitOnline(1)
+	alice, bob := env.device("markus", "alice", true), env.device("markus", "bob", true)
+	old := env.device("markus", "carol", false)
+	stream, nm := env.sync(alice, true)
+	if p := netPeer(nm, bob.id); p == nil || p.GetHomeRelay() != "" {
+		t.Fatalf("bob before any report: %+v", p)
+	}
+	ep := []*thawrv1.Endpoint{{Addr: "198.51.100.7:51820", Kind: thawrv1.EndpointKind_ENDPOINT_KIND_REFLEXIVE}}
+
+	for name, tc := range map[string]struct {
+		who  device
+		home string
+	}{
+		"a client without relay nodes": {old, reg.GetRelayId()},
+		"an unknown relay":             {bob, "rl_nope"},
+		"an oversized id":              {bob, strings.Repeat("r", 200)},
+	} {
+		_, err := env.control.ReportEndpoints(authCtx(tc.who.secret), &thawrv1.EndpointReport{Endpoints: ep, HomeRelay: tc.home})
+		if status.Code(err) != codes.InvalidArgument {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Nothing of the refused reports was stored: the next netmap alice
+	// gets is the one for the accepted report.
+	if _, err := env.control.ReportEndpoints(authCtx(bob.secret), &thawrv1.EndpointReport{Endpoints: ep, HomeRelay: reg.GetRelayId()}); err != nil {
+		t.Fatal(err)
+	}
+	// Netmaps still on their way from the enrolments come first; the
+	// one for the report has a newer generation.
+	var (
+		next *thawrv1.NetMap
+		err  error
+	)
+	for next == nil || next.GetGeneration() <= nm.GetGeneration() {
+		if next, err = recvMap(t, stream); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := netPeer(next, bob.id)
+	if p == nil || p.GetHomeRelay() != reg.GetRelayId() || len(p.GetEndpoints()) != 1 {
+		t.Fatalf("bob after his report: %+v", p)
+	}
+	if c := netPeer(next, old.id); c == nil || len(c.GetEndpoints()) != 0 {
+		t.Errorf("carol's refused report left endpoints behind: %+v", c)
+	}
+	// A client without relay nodes sees bob with no home.
+	if _, plain := env.sync(old, false); netPeer(plain, bob.id).GetHomeRelay() != "" {
+		t.Errorf("carol was told bob's home: %q", netPeer(plain, bob.id).GetHomeRelay())
+	}
+
+	// Back on the server's relay: one more netmap, without the home.
+	if _, err := env.control.ReportEndpoints(authCtx(bob.secret), &thawrv1.EndpointReport{Endpoints: ep}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		next, err = recvMap(t, stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if netPeer(next, bob.id).GetHomeRelay() == "" {
+			break
+		}
+	}
+}
+
+// TestAttachAbsent: a relay's report that an admitted device sends to a
+// peer with no session there becomes a reach request for that peer, and
+// only then.
+func TestAttachAbsent(t *testing.T) {
+	env := newRelayCtlEnv(t)
+	reg := env.register("riyadh-1")
+	stream, _ := env.attach(reg.GetRelaySecret())
+	env.waitOnline(1)
+	alice, bob := env.device("markus", "alice", true), env.device("markus", "bob", true)
+	stranger := env.device("lena", "carol", true)
+	// A reach request is only recorded for a peer that can be woken.
+	bobStream, _ := env.sync(bob, true)
+	env.sync(stranger, true)
+
+	absent := func(src, dst []byte) {
+		t.Helper()
+		env.send(stream, &thawrv1.RelayEvent{Event: &thawrv1.RelayEvent_Absent{Absent: &thawrv1.RelayAbsent{Src: src, Dst: dst}}})
+	}
+	// settled waits until the stream has handled everything sent so far.
+	marker := uint64(100)
+	settled := func() {
+		t.Helper()
+		marker++
+		env.send(stream, admitEvent(marker, nil))
+		for {
+			d, err := env.recv(stream)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.GetRefused().GetRequestId() == marker {
+				return
+			}
+		}
+	}
+
+	// Nobody is admitted yet: the report is about no session.
+	absent(alice.key[:], bob.key[:])
+	settled()
+	if env.hub.WantSeq(bob.id, alice.id) != 0 {
+		t.Error("a report for a source that is not admitted asked bob to reach back")
+	}
+
+	env.send(stream, admitEvent(1, env.ticket(alice.id)))
+	if d, err := env.recv(stream); err != nil || d.GetAdmitted() == nil {
+		t.Fatalf("admit alice: %+v %v", d, err)
+	}
+	// Alice may not reach carol, whatever the relay says; and a key
+	// that is no key at all is nobody.
+	absent(alice.key[:], stranger.key[:])
+	absent(alice.key[:], []byte("short"))
+	absent(alice.key[:], nil)
+	settled()
+	if env.hub.WantSeq(stranger.id, alice.id) != 0 {
+		t.Error("a report for a destination alice may not reach asked carol to reach back")
+	}
+
+	absent(alice.key[:], bob.key[:])
+	settled()
+	if env.hub.WantSeq(bob.id, alice.id) == 0 {
+		t.Fatal("bob was not asked to reach alice")
+	}
+	if env.hub.WantSeq(alice.id, bob.id) != 0 {
+		t.Error("the request went the wrong way")
+	}
+	// Bob hears of it in his netmap.
+	for {
+		nm, err := recvMap(t, bobStream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := netPeer(nm, alice.id); p != nil && p.GetWanted() {
+			break
+		}
+	}
+}
+
+func TestNewGRPCRelayNeedsKeyPeers(t *testing.T) {
+	env := newRelayCtlEnv(t)
+	_, err := NewGRPC(GRPCDeps{Enroller: &fakeEnroller{}, Hub: testHub(), Relay: &RelayDeps{Relays: env.relays, NetMaps: emptyNetMaps{}, Sync: env.hub}})
+	if err == nil {
+		t.Error("a relay service that cannot name an absent peer was accepted")
 	}
 }
