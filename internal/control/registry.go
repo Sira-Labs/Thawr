@@ -350,19 +350,26 @@ func (r *Registry) SetIPv6Capable(ctx context.Context, peerID string, capable bo
 }
 
 // SetRelayCapable records whether a peer's client can use standalone
-// relay nodes (spec 016). Only the peer's own netmap depends on it and
-// the caller builds that next, so nothing is bumped. A client that no
-// longer says so loses its tickets: an older version must not be left
-// with credentials it does not know it holds.
+// relay nodes (spec 016). Its own netmap depends on it, and so does
+// every netmap that lists it: a home relay is named only for a peer
+// that can use relay nodes. A change therefore bumps the generation and
+// wakes the syncing peers, as for IPv6. A client that no longer says so
+// loses its tickets: an older version must not be left with credentials
+// it does not know it holds.
 func (r *Registry) SetRelayCapable(ctx context.Context, peerID string, capable bool) (bool, error) {
 	var changed bool
 	err := r.store.InTx(ctx, func(tx *store.Store) error {
 		var err error
 		changed, err = tx.Peers().SetRelayCapable(ctx, peerID, capable)
-		if err != nil || !changed || capable {
+		if err != nil || !changed {
 			return err
 		}
-		_, err = tx.RelayTickets().DeletePeer(ctx, peerID)
+		if !capable {
+			if _, err := tx.RelayTickets().DeletePeer(ctx, peerID); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Meta().IncrementGeneration(ctx)
 		return err
 	})
 	if err != nil {
@@ -381,6 +388,7 @@ func (r *Registry) SetRelayCapable(ctx context.Context, peerID string, capable b
 		if !capable {
 			r.forgetTickets(peerID)
 		}
+		r.changed()
 		r.log.Info("peer relay node capability changed", "peer_id", peerID, "relay_nodes", capable)
 	}
 	return changed, nil

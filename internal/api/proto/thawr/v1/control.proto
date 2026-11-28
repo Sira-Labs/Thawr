@@ -184,6 +184,10 @@ message NetPeer {
   // receiver, which joins with a probe round of its own, also from the
   // relay. A server that does not send it leaves it 0.
   uint64 want_seq = 17;
+  // home_relay is the id of the relay node to send through to reach
+  // this peer relayed (spec 016): one of NetMap.relays. Empty means the
+  // server's own relay, as before relay nodes.
+  string home_relay = 18;
 }
 
 // EndpointKind classifies a candidate address.
@@ -321,6 +325,10 @@ message EndpointReport {
   repeated Endpoint endpoints = 1;
   bool symmetric = 2;
   uint32 listen_port = 3;
+  // home_relay is the id of the relay node the caller keeps a session
+  // on and can be reached through (spec 016); empty is the server's own
+  // relay. Only a client that sent relay_nodes may name one.
+  string home_relay = 4;
 }
 
 // PathReport records how the caller currently reaches each peer.

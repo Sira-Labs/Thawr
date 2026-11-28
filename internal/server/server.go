@@ -110,7 +110,10 @@ type Server struct {
 	netmaps   *control.NetMapBuilder
 	relay     *relay.Server
 	// relays is the registry of standalone relay nodes (spec 016).
-	relays    *control.Relays
+	relays *control.Relays
+	// keyPeers names the peer behind a WireGuard key, for relay nodes
+	// reporting an absent destination.
+	keyPeers  *control.KeyVisibility
 	dnsSource *registrySource
 	// dnsListen is the hub resolver's address for status, empty when off
 	// or stopped.
@@ -295,7 +298,7 @@ func (s *Server) Run(ctx context.Context, reload <-chan struct{}) (err error) {
 		Paths:     s.paths,
 		Lock:      s.lockSvc,
 		Routes:    s.routesSvc,
-		Relay: &api.RelayDeps{Relays: s.relays, NetMaps: s.netmaps, Sync: s.hub,
+		Relay: &api.RelayDeps{Relays: s.relays, NetMaps: s.netmaps, Sync: s.hub, Peers: s.keyPeers,
 			MaxBytesPerSecond: s.cfg.Relay.MaxBytesPerSecond, Version: s.deps.Version},
 	})
 	if err != nil {
@@ -761,6 +764,7 @@ func (s *Server) buildServices(ctx context.Context) error {
 	s.staticSeen = map[string]time.Time{}
 	s.sessions = api.NewSessions(s.deps.Now)
 	keyVis := control.NewKeyVisibility(s.st, visibility, hub.Generation)
+	s.keyPeers = keyVis
 	s.relay = relay.NewServer(keyVisibility{keyVis},
 		relay.ServerOptions{MaxBytesPerSecond: s.cfg.Relay.MaxBytesPerSecond, Absent: s.relayAbsent(keyVis), Now: s.deps.Now, Logger: s.log})
 	s.netmaps = control.NewNetMapBuilder(s.st, visibility, s.endpoints, s, control.HubConfig{

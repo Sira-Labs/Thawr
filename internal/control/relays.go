@@ -681,6 +681,16 @@ func (r *Relays) Admit(ctx context.Context, relayID string, ticket []byte) (stor
 	return p, nil
 }
 
+// Known reports whether relayID names a registered relay node, online
+// or not.
+func (r *Relays) Known(ctx context.Context, relayID string) (bool, error) {
+	_, err := r.store.Relays().GetByID(ctx, relayID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // SessionPeer returns the peer behind an admitted session as it is
 // now, or ErrNotFound once it was deleted. The caller compares the key
 // with the one it admitted to notice a rotation.

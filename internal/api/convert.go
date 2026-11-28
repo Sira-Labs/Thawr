@@ -78,6 +78,7 @@ func netMapToProto(nm control.NetMap) *thawrv1.NetMap {
 		if p.IPv6.IsValid() {
 			np.Ipv6 = p.IPv6.String()
 		}
+		np.HomeRelay = p.HomeRelay
 		for _, a := range p.AllowedIPs {
 			np.AllowedIps = append(np.AllowedIps, a.String())
 		}

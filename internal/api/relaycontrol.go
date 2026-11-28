@@ -34,6 +34,17 @@ type RelayOps interface {
 	Detach(ctx context.Context, relayID string, epoch uint64) error
 	Admit(ctx context.Context, relayID string, ticket []byte) (store.Peer, error)
 	SessionPeer(ctx context.Context, peerID string) (store.Peer, error)
+	Known(ctx context.Context, relayID string) (bool, error)
+}
+
+// maxRelayIDLen bounds a relay id taken from a request before it is
+// looked up.
+const maxRelayIDLen = 64
+
+// KeyPeers resolves a WireGuard public key to the peer that holds it
+// now; control.KeyVisibility implements it.
+type KeyPeers interface {
+	PeerID(ctx context.Context, key string) (string, bool, error)
 }
 
 // RelayDeps are the collaborators of the RelayControl service.
@@ -42,8 +53,12 @@ type RelayDeps struct {
 	// NetMaps tells which keys an admitted device may exchange packets
 	// with: the peers of its own netmap.
 	NetMaps NetMapSource
-	// Sync wakes the stream on every netmap change.
+	// Sync wakes the stream on every netmap change and carries the
+	// reach request an absent destination gets.
 	Sync SyncHub
+	// Peers names the peer behind a destination key a relay reports as
+	// absent.
+	Peers KeyPeers
 	// MaxBytesPerSecond is relay.max_bytes_per_second, passed on to the
 	// relay with every admission.
 	MaxBytesPerSecond int
@@ -174,13 +189,54 @@ func (s *relayControlServer) handleEvent(ctx context.Context, stream grpc.BidiSt
 			}
 		}
 	case *thawrv1.RelayEvent_Absent:
-		// TODO(2026-11-22): turn into a reach request for dst once the
-		// relay node sends it (spec 016, story S8-3).
-		log.Debug("relay: absent destination reported")
+		s.absent(ctx, e.Absent, sessions, log)
 	default:
 		return status.Error(codes.InvalidArgument, "empty event")
 	}
 	return nil
+}
+
+// absent turns a relay's report, that an admitted device sends to a
+// peer with no session there, into the reach request of spec 004: the
+// destination is asked to reach back and finds the sender's home relay
+// in its netmap. The relay is not trusted with more than it was told:
+// the source must be a session this stream admitted and the destination
+// one of the keys that session may reach. Anything else is dropped; a
+// report is a hint, and a wrong one is no reason to end the stream.
+func (s *relayControlServer) absent(ctx context.Context, ev *thawrv1.RelayAbsent, sessions map[string]*relaySession, log *slog.Logger) {
+	var src *relaySession
+	for _, sess := range sessions {
+		if bytes.Equal(sess.key[:], ev.GetSrc()) {
+			src = sess
+			break
+		}
+	}
+	if src == nil {
+		log.Debug("relay: absent report for a source that is not admitted here")
+		return
+	}
+	visible := false
+	for _, k := range src.visible {
+		if bytes.Equal(k, ev.GetDst()) {
+			visible = true
+			break
+		}
+	}
+	if !visible {
+		log.Debug("relay: absent report for a destination the source may not reach", "peer_id", src.peerID)
+		return
+	}
+	var dst wg.Key
+	copy(dst[:], ev.GetDst())
+	to, ok, err := s.deps.Peers.PeerID(ctx, dst.String())
+	if err != nil {
+		log.Warn("relay: absent destination lookup failed", "peer_id", src.peerID, "err", err)
+		return
+	}
+	if !ok {
+		return
+	}
+	s.deps.Sync.Want(to, src.peerID)
 }
 
 // admit answers one admission. A ticket that opens nothing is refused

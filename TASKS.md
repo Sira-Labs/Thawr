@@ -904,9 +904,10 @@ tree that followed. One commit each, highest severity first.
       `Register` and `Attach`, closing a deleted or replaced relay's
       stream). S8-2b3 is done (2026-11-23: the `relay_nodes`
       capability in `Enroll` and `Sync`, and `relays` with tickets in
-      the netmap). Open: S8-2b4 (`home_relay` reported by the device
-      and listed per peer, `absent` feeding the reach request, the
-      `relay` label on the relay counters, the UI table).
+      the netmap). S8-2b4 is done (2026-11-28: `home_relay` reported
+      by the device and listed per peer, `absent` feeding the reach
+      request). Open: S8-2b5 (the `relay` label on the relay counters,
+      the UI table); then S8-3 `thawr relay`, S8-4 client.
       - S8-2a: nothing calls `control.Relays` yet, so no behaviour
         changes; migration 0008 adds three empty tables.
       - S8-2a: the server keeps issued tickets in memory so a device
@@ -960,9 +961,10 @@ tree that followed. One commit each, highest severity first.
         the same step, because the relay knows sessions by key and the
         netmap change may reach the stream later (review of #70).
       - S8-2b3: the capability is stored on the peer (migration 0009)
-        like `ipv6_capable`, but changing it moves no generation: only
-        the device's own netmap depends on it, and `Sync` records it
-        before building that one.
+        like `ipv6_capable`. It moved no generation at first, when only
+        the device's own netmap depended on it; since S8-2b4 a change
+        moves it, because a peer's home relay is named only while the
+        flag is set (review of #73).
       - S8-2b3: a client that no longer sends `relay_nodes` (a
         downgrade) has its tickets deleted at once instead of letting
         them run out, so no device holds a credential its client does
@@ -977,12 +979,26 @@ tree that followed. One commit each, highest severity first.
         the device's tickets in memory until a later attempt is on
         record. A restart forgets the suspension; then only the
         tickets' own expiry is left (review of #71).
+      - S8-2b4: the home relay lives with the endpoint candidates, in
+        memory with the same five-minute life, not in the database: it
+        is where a device is reachable right now, and a restart that
+        forgets it only sends peers to the server's relay until the
+        next report.
+      - S8-2b4: a report naming a relay that is not registered, or sent
+        by a client without `relay_nodes`, is refused as a whole and
+        stores nothing. A relay that is registered but offline is
+        accepted and simply not named in netmaps until it is back.
+      - S8-2b4: the netmap names a home only to a receiver that holds
+        a ticket for it, so `home_relay` is always one of `relays` in
+        the same netmap.
+      - S8-2b4: an `absent` report is believed only for a source this
+        stream admitted and a destination among the keys that session
+        may reach; anything else is dropped without ending the stream.
       - S8-2b3: `home_relay` is left for S8-2b4 with the reach request:
         both are about where a peer is reachable, and a field no code
         fills would only be noise in the netmap.
-      - S8-2b2: `absent` is accepted and dropped for now. Devices learn
-        of relay nodes only with S8-2b3, and a reach request naming a
-        relay they do not know would be noise.
+      - S8-2b2: `absent` was accepted and dropped until devices knew of
+        relay nodes; S8-2b4 turned it into the reach request.
       - A relay node is not a peer: no WireGuard key, no address, not
         in the policy, not under the lock. Its tokens are a kind and a
         table of their own, so the peer `kind` check stays as it is.

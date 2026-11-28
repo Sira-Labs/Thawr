@@ -779,7 +779,11 @@ type NetPeer struct {
 	// is a new request: the peer just started probing toward the
 	// receiver, which joins with a probe round of its own, also from the
 	// relay. A server that does not send it leaves it 0.
-	WantSeq       uint64 `protobuf:"varint,17,opt,name=want_seq,json=wantSeq,proto3" json:"want_seq,omitempty"`
+	WantSeq uint64 `protobuf:"varint,17,opt,name=want_seq,json=wantSeq,proto3" json:"want_seq,omitempty"`
+	// home_relay is the id of the relay node to send through to reach
+	// this peer relayed (spec 016): one of NetMap.relays. Empty means the
+	// server's own relay, as before relay nodes.
+	HomeRelay     string `protobuf:"bytes,18,opt,name=home_relay,json=homeRelay,proto3" json:"home_relay,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -931,6 +935,13 @@ func (x *NetPeer) GetWantSeq() uint64 {
 		return x.WantSeq
 	}
 	return 0
+}
+
+func (x *NetPeer) GetHomeRelay() string {
+	if x != nil {
+		return x.HomeRelay
+	}
+	return ""
 }
 
 // Endpoint is one ip:port candidate.
@@ -1860,10 +1871,14 @@ func (x *AdvertisedRoute) GetApproved() bool {
 
 // EndpointReport replaces the caller's candidates.
 type EndpointReport struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Endpoints     []*Endpoint            `protobuf:"bytes,1,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
-	Symmetric     bool                   `protobuf:"varint,2,opt,name=symmetric,proto3" json:"symmetric,omitempty"`
-	ListenPort    uint32                 `protobuf:"varint,3,opt,name=listen_port,json=listenPort,proto3" json:"listen_port,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Endpoints  []*Endpoint            `protobuf:"bytes,1,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
+	Symmetric  bool                   `protobuf:"varint,2,opt,name=symmetric,proto3" json:"symmetric,omitempty"`
+	ListenPort uint32                 `protobuf:"varint,3,opt,name=listen_port,json=listenPort,proto3" json:"listen_port,omitempty"`
+	// home_relay is the id of the relay node the caller keeps a session
+	// on and can be reached through (spec 016); empty is the server's own
+	// relay. Only a client that sent relay_nodes may name one.
+	HomeRelay     string `protobuf:"bytes,4,opt,name=home_relay,json=homeRelay,proto3" json:"home_relay,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1917,6 +1932,13 @@ func (x *EndpointReport) GetListenPort() uint32 {
 		return x.ListenPort
 	}
 	return 0
+}
+
+func (x *EndpointReport) GetHomeRelay() string {
+	if x != nil {
+		return x.HomeRelay
+	}
+	return ""
 }
 
 // PathReport records how the caller currently reaches each peer.
@@ -2249,7 +2271,7 @@ const file_thawr_v1_control_proto_rawDesc = "" +
 	"advertised\x12\x12\n" +
 	"\x04ipv6\x18\t \x01(\tR\x04ipv6\x12!\n" +
 	"\foverlay_ipv6\x18\n" +
-	" \x01(\tR\voverlayIpv6\"\xe7\x03\n" +
+	" \x01(\tR\voverlayIpv6\"\x86\x04\n" +
 	"\aNetPeer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -2272,7 +2294,9 @@ const file_thawr_v1_control_proto_rawDesc = "" +
 	"\texit_node\x18\x0e \x01(\bR\bexitNode\x12\x12\n" +
 	"\x04ipv6\x18\x0f \x01(\tR\x04ipv6\x12\x16\n" +
 	"\x06wanted\x18\x10 \x01(\bR\x06wanted\x12\x19\n" +
-	"\bwant_seq\x18\x11 \x01(\x04R\awantSeq\"J\n" +
+	"\bwant_seq\x18\x11 \x01(\x04R\awantSeq\x12\x1d\n" +
+	"\n" +
+	"home_relay\x18\x12 \x01(\tR\thomeRelay\"J\n" +
 	"\bEndpoint\x12\x12\n" +
 	"\x04addr\x18\x01 \x01(\tR\x04addr\x12*\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x16.thawr.v1.EndpointKindR\x04kind\"\x9e\x01\n" +
@@ -2346,12 +2370,14 @@ const file_thawr_v1_control_proto_rawDesc = "" +
 	"\x06routes\x18\x01 \x03(\v2\x19.thawr.v1.AdvertisedRouteR\x06routes\"E\n" +
 	"\x0fAdvertisedRoute\x12\x16\n" +
 	"\x06prefix\x18\x01 \x01(\tR\x06prefix\x12\x1a\n" +
-	"\bapproved\x18\x02 \x01(\bR\bapproved\"\x81\x01\n" +
+	"\bapproved\x18\x02 \x01(\bR\bapproved\"\xa0\x01\n" +
 	"\x0eEndpointReport\x120\n" +
 	"\tendpoints\x18\x01 \x03(\v2\x12.thawr.v1.EndpointR\tendpoints\x12\x1c\n" +
 	"\tsymmetric\x18\x02 \x01(\bR\tsymmetric\x12\x1f\n" +
 	"\vlisten_port\x18\x03 \x01(\rR\n" +
-	"listenPort\"7\n" +
+	"listenPort\x12\x1d\n" +
+	"\n" +
+	"home_relay\x18\x04 \x01(\tR\thomeRelay\"7\n" +
 	"\n" +
 	"PathReport\x12)\n" +
 	"\x05paths\x18\x01 \x03(\v2\x13.thawr.v1.PathStateR\x05paths\"V\n" +
