@@ -967,3 +967,32 @@ func TestNewGRPCRelayNeedsKeyPeers(t *testing.T) {
 		t.Error("a relay service that cannot name an absent peer was accepted")
 	}
 }
+
+// TestHomeRelayGoesWithCapability: a device that comes back with a
+// client that cannot use relay nodes stops being named at its home in
+// the netmaps of others at once, not at their next keepalive.
+func TestHomeRelayGoesWithCapability(t *testing.T) {
+	env := newRelayCtlEnv(t)
+	reg := env.register("riyadh-1")
+	env.attach(reg.GetRelaySecret())
+	env.waitOnline(1)
+	alice, bob := env.device("markus", "alice", true), env.device("markus", "bob", true)
+	if _, err := env.control.ReportEndpoints(authCtx(bob.secret), &thawrv1.EndpointReport{HomeRelay: reg.GetRelayId()}); err != nil {
+		t.Fatal(err)
+	}
+	stream, nm := env.sync(alice, true)
+	for netPeer(nm, bob.id).GetHomeRelay() != reg.GetRelayId() {
+		var err error
+		if nm, err = recvMap(t, stream); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Bob's older client syncs: no report from him, only the flag.
+	env.sync(bob, false)
+	for netPeer(nm, bob.id).GetHomeRelay() != "" {
+		var err error
+		if nm, err = recvMap(t, stream); err != nil {
+			t.Fatalf("alice still sees bob at his home relay: %v", err)
+		}
+	}
+}

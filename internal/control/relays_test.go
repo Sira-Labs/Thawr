@@ -833,8 +833,14 @@ func TestNetMapRelays(t *testing.T) {
 	if _, err := env.relays.Admit(ctx, late[0].Relay.ID, late[0].Ticket); !errors.Is(err, ErrForbidden) {
 		t.Errorf("a ticket issued after the downgrade: %v", err)
 	}
-	if env.generation(t) != gen {
-		t.Errorf("the capability moved the generation: %d, was %d", env.generation(t), gen)
+	// Netmaps that list alice depend on the flag (her home relay is
+	// named only while it is set), so the change moves the generation,
+	// once, and writing the same value again does not.
+	if env.generation(t) != gen+1 {
+		t.Errorf("generation after the downgrade: %d, was %d", env.generation(t), gen)
+	}
+	if changed, err := env.registry.SetRelayCapable(ctx, a.ID, false); err != nil || changed || env.generation(t) != gen+1 {
+		t.Errorf("the same value again: changed=%v %v, generation %d", changed, err, env.generation(t))
 	}
 	if _, err := env.registry.SetRelayCapable(ctx, "p_missing", true); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown peer: %v", err)

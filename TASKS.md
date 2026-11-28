@@ -961,9 +961,10 @@ tree that followed. One commit each, highest severity first.
         the same step, because the relay knows sessions by key and the
         netmap change may reach the stream later (review of #70).
       - S8-2b3: the capability is stored on the peer (migration 0009)
-        like `ipv6_capable`, but changing it moves no generation: only
-        the device's own netmap depends on it, and `Sync` records it
-        before building that one.
+        like `ipv6_capable`. It moved no generation at first, when only
+        the device's own netmap depended on it; since S8-2b4 a change
+        moves it, because a peer's home relay is named only while the
+        flag is set (review of #73).
       - S8-2b3: a client that no longer sends `relay_nodes` (a
         downgrade) has its tickets deleted at once instead of letting
         them run out, so no device holds a credential its client does
