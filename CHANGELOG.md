@@ -69,6 +69,16 @@ when one exists, and GitHub's generated notes otherwise.
   on the `Control` service and a node secret nothing here. Devices
   are not told about relay nodes yet, so nothing changes for them.
 
+- Home relays (spec 016): a device that can use relay nodes names
+  the relay it keeps a session on in `ReportEndpoints` (`home_relay`),
+  and the netmap carries it per peer (`NetPeer.home_relay`) for
+  receivers that hold a ticket for that relay; a change moves the
+  netmap generation. Everyone else, and every peer whose relay is not
+  online, reads as the server's own relay, as before. A relay node's
+  report that a device sends to a peer with no session there now asks
+  that peer to reach back, the way the server's relay already does.
+  No released client reports a home yet.
+
 - Relay nodes in the netmap (spec 016): a client that sends
   `relay_nodes` in `Enroll` and `Sync` gets the online relay nodes,
   sorted by name, each with its URL, certificate fingerprint and a
