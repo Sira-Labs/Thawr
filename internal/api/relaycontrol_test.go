@@ -970,29 +970,38 @@ func TestNewGRPCRelayNeedsKeyPeers(t *testing.T) {
 
 // TestHomeRelayGoesWithCapability: a device that comes back with a
 // client that cannot use relay nodes stops being named at its home in
-// the netmaps of others at once, not at their next keepalive.
+// the netmaps of others at once, not at their next keepalive (an hour
+// away here). Bob is online throughout, so his second stream wakes
+// nobody by itself: only the recorded change of the flag can.
 func TestHomeRelayGoesWithCapability(t *testing.T) {
 	env := newRelayCtlEnv(t)
 	reg := env.register("riyadh-1")
 	env.attach(reg.GetRelaySecret())
 	env.waitOnline(1)
 	alice, bob := env.device("markus", "alice", true), env.device("markus", "bob", true)
+	env.sync(bob, true)
 	if _, err := env.control.ReportEndpoints(authCtx(bob.secret), &thawrv1.EndpointReport{HomeRelay: reg.GetRelayId()}); err != nil {
 		t.Fatal(err)
 	}
 	stream, nm := env.sync(alice, true)
-	for netPeer(nm, bob.id).GetHomeRelay() != reg.GetRelayId() {
+	for netPeer(nm, bob.id).GetHomeRelay() != reg.GetRelayId() || !netPeer(nm, bob.id).GetOnline() {
 		var err error
 		if nm, err = recvMap(t, stream); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// Let the wakes of everything so far pass: they all show the home.
+	time.Sleep(100 * time.Millisecond)
+
 	// Bob's older client syncs: no report from him, only the flag.
 	env.sync(bob, false)
-	for netPeer(nm, bob.id).GetHomeRelay() != "" {
-		var err error
-		if nm, err = recvMap(t, stream); err != nil {
+	for {
+		next, err := recvMap(t, stream)
+		if err != nil {
 			t.Fatalf("alice still sees bob at his home relay: %v", err)
+		}
+		if netPeer(next, bob.id).GetHomeRelay() == "" {
+			break
 		}
 	}
 }
