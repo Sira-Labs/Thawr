@@ -72,6 +72,11 @@ type NetPeer struct {
 	// WantSeq numbers the latest request behind Wanted; a new number is
 	// a new request the receiver acts on once.
 	WantSeq uint64
+	// HomeRelay is the id of the relay node this peer keeps a session
+	// on, where the receiver sends to reach it relayed (spec 016).
+	// Empty means the server's own relay: nothing was reported, the
+	// relay is not online, or either side cannot use relay nodes.
+	HomeRelay string
 }
 
 // HubPeer is the server's own WireGuard interface as seen by a peer.
@@ -349,6 +354,10 @@ func (b *NetMapBuilder) Build(ctx context.Context, peerID string) (NetMap, error
 			return NetMap{}, fmt.Errorf("control: relay tickets for peer %s: %w", self.ID, err)
 		}
 	}
+	usableRelays := make(map[string]bool, len(nm.Relays))
+	for _, g := range nm.Relays {
+		usableRelays[g.Relay.ID] = true
+	}
 	for _, a := range advertised {
 		if p, err := netip.ParsePrefix(a.Prefix); err == nil {
 			nm.SelfAdvertised = append(nm.SelfAdvertised, AdvertisedRoute{Prefix: p, Approved: a.Approved})
@@ -400,6 +409,14 @@ func (b *NetMapBuilder) Build(ctx context.Context, peerID string) (NetMap, error
 		if b.wants != nil {
 			wantSeq = b.wants.WantSeq(peerID, p.ID)
 		}
+		// A home is only named to a receiver that holds a ticket for it:
+		// both sides can use relay nodes and the relay is online now.
+		var home string
+		if b.endpoints != nil && p.RelayCapable {
+			if h := b.endpoints.HomeRelay(p.ID); usableRelays[h] {
+				home = h
+			}
+		}
 		nm.Peers = append(nm.Peers, NetPeer{
 			ID:         p.ID,
 			Name:       p.Name,
@@ -416,6 +433,7 @@ func (b *NetMapBuilder) Build(ctx context.Context, peerID string) (NetMap, error
 			ExitNode:   exitNodes[p.ID],
 			Wanted:     wantSeq != 0,
 			WantSeq:    wantSeq,
+			HomeRelay:  home,
 		})
 	}
 	return nm, nil

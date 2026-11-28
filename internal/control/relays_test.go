@@ -927,3 +927,108 @@ func TestRelayDowngradeNotRecorded(t *testing.T) {
 		t.Errorf("a fresh ticket: %q %v", p.ID, err)
 	}
 }
+
+func TestEndpointTableHomeRelay(t *testing.T) {
+	clk := newClock()
+	tbl := NewEndpointTable(clk.Now)
+	if tbl.HomeRelay("p1") != "" {
+		t.Error("a home before any report")
+	}
+	if !tbl.SetHomeRelay("p1", "rl_a") || tbl.HomeRelay("p1") != "rl_a" {
+		t.Errorf("first report: %q", tbl.HomeRelay("p1"))
+	}
+	if tbl.SetHomeRelay("p1", "rl_a") {
+		t.Error("the same home again counted as a change")
+	}
+	if !tbl.SetHomeRelay("p1", "rl_b") || tbl.HomeRelay("p1") != "rl_b" || tbl.HomeRelay("p2") != "" {
+		t.Errorf("moved home: %q, other peer %q", tbl.HomeRelay("p1"), tbl.HomeRelay("p2"))
+	}
+	if !tbl.SetHomeRelay("p1", "") || tbl.HomeRelay("p1") != "" || tbl.SetHomeRelay("p1", "") {
+		t.Error("back to the server's relay")
+	}
+	// Forgotten with the candidates when the reports stop, and a report
+	// after that is a change again.
+	tbl.SetHomeRelay("p1", "rl_a")
+	clk.Advance(6 * time.Minute)
+	if tbl.HomeRelay("p1") != "" {
+		t.Error("a home outlived its reports")
+	}
+	if !tbl.SetHomeRelay("p1", "rl_a") {
+		t.Error("a report after expiry was not a change")
+	}
+	tbl.Delete("p1")
+	if tbl.HomeRelay("p1") != "" {
+		t.Error("a deleted peer kept its home")
+	}
+}
+
+// TestNetMapHomeRelay: a peer's home relay is named only to a receiver
+// that can use that relay now.
+func TestNetMapHomeRelay(t *testing.T) {
+	env := newRelayEnv(t)
+	ctx := context.Background()
+	riyadh := env.online(t, "riyadh-1")
+	stopped := env.register(t, "offline-1").Relay
+	alice, bob := env.peer(t, "alice"), env.peer(t, "bob")
+	old := env.enrolled(t, "carol", false)
+	tbl := NewEndpointTable(env.clk.Now)
+	builder := NewNetMapBuilder(env.st, OwnerVisibility{}, tbl, nil,
+		HubConfig{Overlay: netip.MustParsePrefix("100.64.0.0/10")}, func() int64 { return 1 }).WithRelayTickets(env.relays)
+	homeOf := func(receiver, peer store.Peer) string {
+		t.Helper()
+		nm, err := builder.Build(ctx, receiver.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range nm.Peers {
+			if p.ID == peer.ID {
+				return p.HomeRelay
+			}
+		}
+		t.Fatalf("%s is not in %s's netmap", peer.Name, receiver.Name)
+		return ""
+	}
+
+	if h := homeOf(alice, bob); h != "" {
+		t.Errorf("before any report: %q", h)
+	}
+	tbl.SetHomeRelay(bob.ID, riyadh.ID)
+	if h := homeOf(alice, bob); h != riyadh.ID {
+		t.Errorf("alice sees bob at %q, want %s", h, riyadh.ID)
+	}
+	// A receiver whose client cannot use relay nodes is not told: it
+	// would have no ticket for it.
+	if h := homeOf(old, bob); h != "" {
+		t.Errorf("a client without relay nodes was told bob's home: %q", h)
+	}
+	// Nor is a home named for a peer whose client cannot use them,
+	// whatever the table holds.
+	tbl.SetHomeRelay(old.ID, riyadh.ID)
+	if h := homeOf(alice, old); h != "" {
+		t.Errorf("a home for a client without relay nodes: %q", h)
+	}
+	// A relay that is registered but not online, or not registered at
+	// all, is the server's relay to everyone.
+	tbl.SetHomeRelay(bob.ID, stopped.ID)
+	if h := homeOf(alice, bob); h != "" {
+		t.Errorf("an offline relay as home: %q", h)
+	}
+	tbl.SetHomeRelay(bob.ID, "rl_nope")
+	if h := homeOf(alice, bob); h != "" {
+		t.Errorf("an unknown relay as home: %q", h)
+	}
+	// And one that goes offline stops being named.
+	tbl.SetHomeRelay(bob.ID, riyadh.ID)
+	if err := env.relays.Detach(ctx, riyadh.ID, env.epochs[riyadh.ID]); err != nil {
+		t.Fatal(err)
+	}
+	if h := homeOf(alice, bob); h != "" {
+		t.Errorf("home after the relay went offline: %q", h)
+	}
+
+	for id, want := range map[string]bool{riyadh.ID: true, stopped.ID: true, "rl_nope": false, "": false} {
+		if known, err := env.relays.Known(ctx, id); err != nil || known != want {
+			t.Errorf("Known(%q) = %v, %v", id, known, err)
+		}
+	}
+}

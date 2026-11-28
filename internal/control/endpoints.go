@@ -20,6 +20,11 @@ type endpointEntry struct {
 	updated    time.Time
 }
 
+type homeEntry struct {
+	relayID string
+	updated time.Time
+}
+
 type observedEntry struct {
 	addr    netip.AddrPort
 	updated time.Time
@@ -36,11 +41,14 @@ type EndpointTable struct {
 	mu       sync.Mutex
 	m        map[string]endpointEntry
 	observed map[string]observedEntry
+	// homes holds each peer's reported home relay (spec 016); no entry
+	// means the server's own relay.
+	homes map[string]homeEntry
 }
 
 // NewEndpointTable builds an empty table.
 func NewEndpointTable(now func() time.Time) *EndpointTable {
-	return &EndpointTable{now: now, m: map[string]endpointEntry{}, observed: map[string]observedEntry{}}
+	return &EndpointTable{now: now, m: map[string]endpointEntry{}, observed: map[string]observedEntry{}, homes: map[string]homeEntry{}}
 }
 
 // ValidateEndpoints checks a report: at most MaxEndpoints, each a valid
@@ -118,12 +126,49 @@ func (t *EndpointTable) Get(peerID string) (eps []Endpoint, symmetric bool) {
 	return eps, symmetric
 }
 
+// SetHomeRelay records the relay node a peer said it keeps a session
+// on, by id; empty is the server's own relay. It reports whether the
+// choice changed. Like the candidates it is refreshed by every report
+// and forgotten after five minutes without one.
+func (t *EndpointTable) SetHomeRelay(peerID, relayID string) (changed bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	old := t.homeLocked(peerID)
+	if relayID == "" {
+		delete(t.homes, peerID)
+	} else {
+		t.homes[peerID] = homeEntry{relayID: relayID, updated: t.now()}
+	}
+	return old != relayID
+}
+
+// HomeRelay returns the id of the relay node a peer reported as its
+// home, or empty for the server's own relay.
+func (t *EndpointTable) HomeRelay(peerID string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.homeLocked(peerID)
+}
+
+func (t *EndpointTable) homeLocked(peerID string) string {
+	h, ok := t.homes[peerID]
+	if !ok {
+		return ""
+	}
+	if t.now().Sub(h.updated) > endpointTTL {
+		delete(t.homes, peerID)
+		return ""
+	}
+	return h.relayID
+}
+
 // Delete forgets a peer.
 func (t *EndpointTable) Delete(peerID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.m, peerID)
 	delete(t.observed, peerID)
+	delete(t.homes, peerID)
 }
 
 func containsAddr(eps []Endpoint, addr netip.AddrPort) bool {
