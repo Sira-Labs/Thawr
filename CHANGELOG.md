@@ -108,9 +108,13 @@ when one exists, and GitHub's generated notes otherwise.
   carry a `relay` label (spec 016). The server's own relay, the only
   one until now, is `relay="server"`; each relay node that is online
   adds a sample under its id, with the numbers of its last heartbeat.
-  A query or alert on the bare metric name still matches; one that
-  selects on an empty label set needs `relay="server"`. Names, URLs
-  and fingerprints stay out of the scrape.
+  `thawr_relay_sessions` and `thawr_relay_sessions{}` still select
+  every series, which is now one per relay instead of one: a rule
+  that expects a single value should select
+  `thawr_relay_sessions{relay="server"}` to keep watching the
+  server's relay alone, or aggregate with `sum(...)`. A selector that
+  asked for the label to be absent, `{relay=""}`, no longer matches
+  anything. Names, URLs and fingerprints stay out of the scrape.
 
 ### Fixed
 
