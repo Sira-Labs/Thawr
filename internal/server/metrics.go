@@ -16,6 +16,9 @@ import (
 // peerKinds are the label values of thawr_peers, always all present.
 var peerKinds = []string{store.KindHuman, store.KindServer, store.KindAgent}
 
+// relayServerLabel is the relay label of the server's built-in relay.
+const relayServerLabel = "server"
+
 // collectMetrics builds one scrape (spec 014). Every value is a count or
 // a gauge; no peer name, user name, key, fingerprint or address appears.
 func (s *Server) collectMetrics(ctx context.Context) ([]metrics.Family, error) {
@@ -36,11 +39,30 @@ func (s *Server) collectMetrics(ctx context.Context) ([]metrics.Family, error) {
 	if err != nil {
 		return nil, err
 	}
-	nodesOnline := 0
+	// The relay families carry one sample for the server's own relay
+	// and one per relay node that is online, told apart by the relay
+	// label: "server" or the node's id, never its name or URL (spec
+	// 016). An offline node has no sample; its last numbers would read
+	// as current.
+	relayLabel := func(id string, v float64) metrics.Sample {
+		return metrics.Sample{Labels: []metrics.Label{{Name: "relay", Value: id}}, Value: v}
+	}
+	var (
+		nodesOnline = 0
+		sessions    = []metrics.Sample{relayLabel(relayServerLabel, float64(rs.Sessions))}
+		frames      = []metrics.Sample{relayLabel(relayServerLabel, float64(rs.Frames))}
+		bytesTotal  = []metrics.Sample{relayLabel(relayServerLabel, float64(rs.Bytes))}
+		drops       = []metrics.Sample{relayLabel(relayServerLabel, float64(rs.Drops))}
+	)
 	for _, n := range relayNodes {
-		if n.Online {
-			nodesOnline++
+		if !n.Online {
+			continue
 		}
+		nodesOnline++
+		sessions = append(sessions, relayLabel(n.Relay.ID, float64(n.Stats.Sessions)))
+		frames = append(frames, relayLabel(n.Relay.ID, float64(n.Stats.Frames)))
+		bytesTotal = append(bytesTotal, relayLabel(n.Relay.ID, float64(n.Stats.Bytes)))
+		drops = append(drops, relayLabel(n.Relay.ID, float64(n.Stats.Drops)))
 	}
 	nodeState := func(state string, n int) metrics.Sample {
 		return metrics.Sample{Labels: []metrics.Label{{Name: "state", Value: state}}, Value: float64(n)}
@@ -61,11 +83,12 @@ func (s *Server) collectMetrics(ctx context.Context) ([]metrics.Family, error) {
 			Samples: one(float64(s.hub.Generation()))},
 		{Name: "thawr_relay_nodes", Help: "Standalone relay nodes registered with this server, by state.", Type: metrics.Gauge,
 			Samples: []metrics.Sample{nodeState("online", nodesOnline), nodeState("offline", len(relayNodes)-nodesOnline)}},
-		{Name: "thawr_relay_sessions", Help: "Relay sessions open now.", Type: metrics.Gauge, Samples: one(float64(rs.Sessions))},
-		{Name: "thawr_relay_frames_total", Help: "Frames forwarded by the relay since start.", Type: metrics.Counter, Samples: one(float64(rs.Frames))},
-		{Name: "thawr_relay_bytes_total", Help: "Bytes forwarded by the relay since start.", Type: metrics.Counter, Samples: one(float64(rs.Bytes))},
-		{Name: "thawr_relay_drops_total", Help: "Relay frames dropped (rate limit or unknown destination) since start.", Type: metrics.Counter, Samples: one(float64(rs.Drops))},
-		{Name: "thawr_relay_violations_total", Help: "Relay frames refused for breaking the protocol since start.", Type: metrics.Counter, Samples: one(float64(rs.Violations))},
+		{Name: "thawr_relay_sessions", Help: "Relay sessions open now, per relay: the server's own or a relay node by id.", Type: metrics.Gauge, Samples: sessions},
+		{Name: "thawr_relay_frames_total", Help: "Frames forwarded by a relay since it started.", Type: metrics.Counter, Samples: frames},
+		{Name: "thawr_relay_bytes_total", Help: "Bytes forwarded by a relay since it started.", Type: metrics.Counter, Samples: bytesTotal},
+		{Name: "thawr_relay_drops_total", Help: "Relay frames dropped (rate limit or unknown destination) since the relay started.", Type: metrics.Counter, Samples: drops},
+		{Name: "thawr_relay_violations_total", Help: "Relay frames refused for breaking the protocol since start; relay nodes do not report theirs.", Type: metrics.Counter,
+			Samples: []metrics.Sample{relayLabel(relayServerLabel, float64(rs.Violations))}},
 		{Name: "thawr_stun_requests_total", Help: "STUN requests by outcome since start.", Type: metrics.Counter, Samples: []metrics.Sample{
 			stun("ok", s.stunCounters.OK.Load()),
 			stun("ratelimited", s.stunCounters.RateLimited.Load()),

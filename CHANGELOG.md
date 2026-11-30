@@ -69,6 +69,11 @@ when one exists, and GitHub's generated notes otherwise.
   on the `Control` service and a node secret nothing here. Devices
   are not told about relay nodes yet, so nothing changes for them.
 
+- Admin UI: a "Relays" table under the peers table lists the
+  registered relay nodes with URL, online or offline since, sessions,
+  version and registration time (spec 016); admins only, like the API
+  behind it.
+
 - Home relays (spec 016): a device that can use relay nodes names
   the relay it keeps a session on in `ReportEndpoints` (`home_relay`),
   and the netmap carries it per peer (`NetPeer.home_relay`) for
@@ -94,6 +99,22 @@ when one exists, and GitHub's generated notes otherwise.
   change, a database this version has opened is refused by an older
   binary, and a backup taken from it restores only on this version or
   newer.
+
+### Changed
+
+- Metrics: the relay families `thawr_relay_sessions`,
+  `thawr_relay_frames_total`, `thawr_relay_bytes_total`,
+  `thawr_relay_drops_total` and `thawr_relay_violations_total` now
+  carry a `relay` label (spec 016). The server's own relay, the only
+  one until now, is `relay="server"`; each relay node that is online
+  adds a sample under its id, with the numbers of its last heartbeat.
+  `thawr_relay_sessions` and `thawr_relay_sessions{}` still select
+  every series, which is now one per relay instead of one: a rule
+  that expects a single value should select
+  `thawr_relay_sessions{relay="server"}` to keep watching the
+  server's relay alone, or aggregate with `sum(...)`. A selector that
+  asked for the label to be absent, `{relay=""}`, no longer matches
+  anything. Names, URLs and fingerprints stay out of the scrape.
 
 ### Fixed
 

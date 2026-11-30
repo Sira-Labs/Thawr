@@ -141,6 +141,23 @@
     }
   }
 
+  // Relay nodes are an admin view; the API refuses everyone else.
+  async function loadRelays() {
+    if (me.role !== "admin") { show("#relays-section", false); return; }
+    show("#relays-section", true);
+    const relays = await api("GET", "/api/v1/relays");
+    const tbody = $("#relays tbody");
+    tbody.replaceChildren();
+    for (const r of relays) {
+      const state = (r.online ? "online" : "offline") + (r.since ? ` since ${r.since}` : "");
+      const tr = document.createElement("tr");
+      tr.append(cell(r.name), cell(r.url), cell(state), cell(r.online ? String(r.sessions) : ""), cell(r.version), cell(r.registered_at));
+      tbody.append(tr);
+    }
+    show("#relays", relays.length > 0);
+    show("#relays-empty", relays.length === 0);
+  }
+
   async function loadUsers() {
     if (me.role !== "admin") { show("#users-section", false); return; }
     show("#users-section", true);
@@ -226,7 +243,7 @@
   });
 
   async function refresh() {
-    await Promise.all([loadPeers(), loadTokens(), loadUsers(), loadPolicy(), loadAudit(false)]);
+    await Promise.all([loadPeers(), loadRelays(), loadTokens(), loadUsers(), loadPolicy(), loadAudit(false)]);
   }
 
   async function enter(session) {

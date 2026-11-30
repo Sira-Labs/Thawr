@@ -181,8 +181,9 @@ paths are learnt again from the clients, as after any restart.
   | `thawr_peers_online` | gauge | | hub and static peers |
   | `thawr_netmap_generation` | gauge | | hub |
   | `thawr_relay_nodes` | gauge | `state`: `online`, `offline` | relay registry (spec 016) |
-  | `thawr_relay_sessions` | gauge | | relay |
-  | `thawr_relay_frames_total`, `_bytes_total`, `_drops_total`, `_violations_total` | counter | | relay |
+  | `thawr_relay_sessions` | gauge | `relay`: `server` or a relay node's id | relay; one sample per online relay node as it last reported (spec 016) |
+  | `thawr_relay_frames_total`, `_bytes_total`, `_drops_total` | counter | `relay`: `server` or a relay node's id | relay; a node's counters start over when the node restarts |
+  | `thawr_relay_violations_total` | counter | `relay`: `server` | relay; relay nodes do not report theirs |
   | `thawr_stun_requests_total` | counter | `result`: `ok`, `ratelimited`, `malformed` | STUN server |
   | `thawr_login_failures_total` | counter | | user service |
   | `thawr_audit_rows` | gauge | | store |

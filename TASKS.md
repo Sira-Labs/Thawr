@@ -906,8 +906,10 @@ tree that followed. One commit each, highest severity first.
       capability in `Enroll` and `Sync`, and `relays` with tickets in
       the netmap). S8-2b4 is done (2026-11-28: `home_relay` reported
       by the device and listed per peer, `absent` feeding the reach
-      request). Open: S8-2b5 (the `relay` label on the relay counters,
-      the UI table); then S8-3 `thawr relay`, S8-4 client.
+      request). S8-2b5 is done (2026-11-30: the `relay` label on the
+      relay metrics, the "Relays" table in the admin UI), and with it
+      S8-2: the server's side of relay nodes is complete. Open: S8-3
+      `thawr relay` (the relay node itself), then S8-4 client.
       - S8-2a: nothing calls `control.Relays` yet, so no behaviour
         changes; migration 0008 adds three empty tables.
       - S8-2a: the server keeps issued tickets in memory so a device
@@ -979,6 +981,17 @@ tree that followed. One commit each, highest severity first.
         the device's tickets in memory until a later attempt is on
         record. A restart forgets the suspension; then only the
         tickets' own expiry is left (review of #71).
+      - S8-2b5: only online relay nodes have metric samples. An offline
+        node's last heartbeat would read as current, and a series that
+        ends is how a scrape says a source is gone.
+      - S8-2b5: a relay node's id is a label value, as the spec says;
+        it is random and names nothing. The scrape test that kept every
+        relay id out now checks an offline node's id, and for an online
+        one that name, URL, fingerprint and secret stay out.
+      - S8-2b5: `thawr_relay_violations_total` has the server's sample
+        only: the heartbeat of spec 016 carries no violation count.
+      - S8-2b5: the UI table is read-only. Deleting a relay stays with
+        `admin relay delete`; the spec asks for a table.
       - S8-2b4: the home relay lives with the endpoint candidates, in
         memory with the same five-minute life, not in the database: it
         is where a device is reachable right now, and a restart that
