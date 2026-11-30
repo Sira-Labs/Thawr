@@ -27,8 +27,12 @@ func TestStaticContainsUI(t *testing.T) {
 			t.Errorf("%s does not contain %q", name, want)
 		}
 	}
+	// The relays table is filled from the admin API.
+	if app, _ := fs.ReadFile(root, "app.js"); !strings.Contains(string(app), "/api/v1/relays") {
+		t.Error("app.js does not load the relay nodes")
+	}
 	index, _ := fs.ReadFile(root, "index.html")
-	for _, id := range []string{`id="login-form"`, `id="token-form"`, `id="peers"`, `id="join-command"`} {
+	for _, id := range []string{`id="login-form"`, `id="token-form"`, `id="peers"`, `id="relays"`, `id="join-command"`} {
 		if !strings.Contains(string(index), id) {
 			t.Errorf("index.html missing %s", id)
 		}

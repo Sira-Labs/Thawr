@@ -37,6 +37,16 @@
         <tbody></tbody>
       </table>
 
+      <section id="relays-section" hidden>
+        <h2>Relays</h2>
+        <p class="muted">Standalone relay nodes registered with this server. Devices measure which one is near; the server's own relay is always there and is not listed.</p>
+        <table id="relays">
+          <thead><tr><th>Name</th><th>URL</th><th>State</th><th>Sessions</th><th>Version</th><th>Registered</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p id="relays-empty" class="muted" hidden>No relay nodes registered. Create a token with <code>thawr admin relay token</code>.</p>
+      </section>
+
       <h2>Add mobile peer</h2>
       <p class="muted">A phone joins with the official WireGuard app by scanning a QR code. The server keeps only the public key and decrypts the phone's traffic (threat model T4).</p>
       <form id="mobile-form" class="grid">
