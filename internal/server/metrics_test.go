@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sira-labs/thawr/internal/control"
 	"github.com/sira-labs/thawr/internal/store"
 )
 
@@ -48,7 +49,11 @@ func TestMetricsScrape(t *testing.T) {
 		"# TYPE thawr_netmap_generation gauge",
 		`thawr_relay_nodes{state="online"} 0`,
 		`thawr_relay_nodes{state="offline"} 1`,
-		"thawr_relay_sessions 0",
+		`thawr_relay_sessions{relay="server"} 0`,
+		`thawr_relay_frames_total{relay="server"} 0`,
+		`thawr_relay_bytes_total{relay="server"} 0`,
+		`thawr_relay_drops_total{relay="server"} 0`,
+		`thawr_relay_violations_total{relay="server"} 0`,
 		"# TYPE thawr_relay_bytes_total counter",
 		`thawr_stun_requests_total{result="ok"} 0`,
 		`thawr_stun_requests_total{result="ratelimited"} 0`,
@@ -65,6 +70,51 @@ func TestMetricsScrape(t *testing.T) {
 		relayName, relayHost, "rl_secretid", "feedface", "relay-secret-hash"} {
 		if strings.Contains(scrape, leak) {
 			t.Errorf("scrape leaks %q", leak)
+		}
+	}
+
+	// A relay node that is online has samples of its own, told apart by
+	// its id; the offline one above has none, and neither shows a name,
+	// a URL or a fingerprint.
+	const liveName, liveHost = "live-relay-name", "relay-live.example"
+	tok, err := h.srv.relays.CreateToken(ctx, control.LocalAdmin, liveName, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const liveFP = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	reg, err := h.srv.relays.Register(ctx, control.RelayRegistration{Token: tok.Secret, URL: "https://" + liveHost + ":443", Fingerprint: liveFP})
+	if err != nil {
+		t.Fatal(err)
+	}
+	epoch, err := h.srv.relays.Attach(ctx, reg.Relay.ID, control.RelayHello{URL: "https://" + liveHost + ":443", Fingerprint: liveFP})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.srv.relays.Heartbeat(ctx, reg.Relay.ID, epoch, control.RelayStats{Sessions: 3, Frames: 40, Bytes: 5000, Drops: 6}); err != nil {
+		t.Fatal(err)
+	}
+	_, body = adminGet(t, cfg.AdminSocket, "/metrics")
+	scrape = string(body)
+	id := reg.Relay.ID
+	for _, want := range []string{
+		`thawr_relay_nodes{state="online"} 1`,
+		`thawr_relay_nodes{state="offline"} 1`,
+		`thawr_relay_sessions{relay="server"} 0`,
+		`thawr_relay_sessions{relay="` + id + `"} 3`,
+		`thawr_relay_frames_total{relay="` + id + `"} 40`,
+		`thawr_relay_bytes_total{relay="` + id + `"} 5000`,
+		`thawr_relay_drops_total{relay="` + id + `"} 6`,
+	} {
+		if !strings.Contains(scrape, want) {
+			t.Errorf("scrape with a relay node online lacks %q", want)
+		}
+	}
+	if strings.Contains(scrape, `thawr_relay_violations_total{relay="`+id) {
+		t.Error("a violations sample for a relay node, which reports none")
+	}
+	for _, leak := range []string{liveName, liveHost, "0123456789abcdef", reg.Secret, relayName, relayHost, "rl_secretid", "feedface"} {
+		if strings.Contains(scrape, leak) {
+			t.Errorf("scrape with a relay node online leaks %q", leak)
 		}
 	}
 
