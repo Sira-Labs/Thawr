@@ -20,33 +20,49 @@ import (
 // fakeServer plays the control plane for a relay node: it knows which
 // tickets it issued and what their devices may reach.
 type fakeServer struct {
+	handler *TicketHandler
+
 	mu      sync.Mutex
 	tickets map[string]Admission
 	fail    error         // returned instead of an answer
 	hang    chan struct{} // when set, Admit waits for it or the context
 	asked   int
+	// then runs after the answer was handed to the handler and before
+	// the request that asked gets it: the place of a message the server
+	// sent right behind its answer.
+	then func(Key)
 }
 
-func (f *fakeServer) Admit(ctx context.Context, ticket []byte) (Admission, error) {
+func (f *fakeServer) Admit(ctx context.Context, ticket []byte) (Grant, error) {
 	f.mu.Lock()
 	f.asked++
-	fail, hang := f.fail, f.hang
+	fail, hang, then := f.fail, f.hang, f.then
 	adm, ok := f.tickets[string(ticket)]
 	f.mu.Unlock()
 	if hang != nil {
 		select {
 		case <-hang:
 		case <-ctx.Done():
-			return Admission{}, ctx.Err()
+			return Grant{}, ctx.Err()
 		}
 	}
 	if fail != nil {
-		return Admission{}, fail
+		return Grant{}, fail
 	}
 	if !ok {
-		return Admission{}, ErrTicketRefused
+		return Grant{}, ErrTicketRefused
 	}
-	return adm, nil
+	g := f.handler.Grant(adm)
+	if then != nil {
+		then(adm.Key)
+	}
+	return g, nil
+}
+
+func (f *fakeServer) setThen(fn func(Key)) {
+	f.mu.Lock()
+	f.then = fn
+	f.mu.Unlock()
 }
 
 // issue makes a ticket for key that lets it reach visible.
@@ -98,6 +114,7 @@ func newRelayNode(t *testing.T, timeout time.Duration) *relayNode {
 	srv := NewServer(vis, ServerOptions{Logger: log})
 	n := &relayNode{t: t, srv: srv, vis: vis, control: &fakeServer{tickets: map[string]Admission{}}, logs: logs, closed: make(chan Key, 16)}
 	n.handler = NewTicketHandler(srv, vis, n.control, TicketHandlerOptions{Timeout: timeout, Logger: log, Closed: func(k Key) { n.closed <- k }})
+	n.control.handler = n.handler
 	mux := http.NewServeMux()
 	mux.Handle("/relay", n.handler)
 	n.http = httptest.NewServer(mux)
@@ -230,6 +247,17 @@ func TestTicketAuth(t *testing.T) {
 		t.Errorf("the server was asked %d times, want 3", asked)
 	}
 
+	// The valid ticket without the upgrade was accepted by the server,
+	// which now counts a session here; it is told that none opened.
+	select {
+	case k := <-n.closed:
+		if k != alice {
+			t.Error("closed reported for another key")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the server was not told that the admitted request opened no session")
+	}
+
 	// The ticket is not used up: a device reconnects with it.
 	for i := 0; i < 2; i++ {
 		tc := n.join(alice, ticket)
@@ -338,20 +366,25 @@ func TestRemoteVisibility(t *testing.T) {
 		t.Fatalf("bob got %+v after the grant was removed", f)
 	}
 
-	// Revoked: the session ends and a late update does not bring the
-	// key back.
+	// Revoked: the session ends, and an update right behind the
+	// revocation, while the old session is still winding down, does not
+	// bring the key back.
 	n.handler.Revoke(alice)
+	if n.handler.Update(alice, []Key{bob, carol}) || n.vis.Known(alice) {
+		t.Error("an update after the revocation was applied")
+	}
 	if !a.closed(3 * time.Second) {
 		t.Fatal("a revoked session stayed open")
 	}
-	waitFor(t, "alice forgotten", func() bool { return !n.srv.Connected(alice) && !n.vis.Known(alice) })
+	if n.vis.Known(alice) {
+		t.Error("a revoked device still has a visibility set")
+	}
+	waitFor(t, "alice's session gone", func() bool { return !n.srv.Connected(alice) })
+	// The server revoked it and needs no word that it ended.
 	select {
 	case <-n.closed:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the end of the revoked session was not reported")
-	}
-	if n.handler.Update(alice, []Key{bob, carol}) || n.vis.Known(alice) {
-		t.Error("an update after the revocation was applied")
+		t.Error("the end of a revoked session was reported to the server")
+	case <-time.After(150 * time.Millisecond):
 	}
 	if n.handler.Update(newKey(t), []Key{bob}) {
 		t.Error("an update for a device that was never admitted was applied")
@@ -458,5 +491,125 @@ func TestRelaySetRate(t *testing.T) {
 	a.send(Frame{Type: TypeSend, Key: bob, Payload: big})
 	if _, ok := recvData(b, 2*time.Second); !ok {
 		t.Fatal("limit removed: frame not delivered")
+	}
+}
+
+// TestTicketRevokedWhileAdmitting: the server says yes and, right
+// behind it, revokes the device. The request that asked is still on its
+// way back; it must not open a session with the answer it holds.
+func TestTicketRevokedWhileAdmitting(t *testing.T) {
+	n := newRelayNode(t, time.Second)
+	alice, bob := newKey(t), newKey(t)
+	ticket := n.control.issue(t, alice, bob)
+
+	n.control.setThen(func(k Key) { n.handler.Revoke(k) })
+	resp, _, _ := n.request(http.MethodGet, upgradeHeaders(EncodeTicket(ticket)))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("admission revoked before the session opened: %s", resp.Status)
+	}
+	if n.srv.Connected(alice) || n.vis.Known(alice) {
+		t.Error("a revoked device got a session or a visibility set")
+	}
+	select {
+	case <-n.closed:
+		t.Error("a session that never opened was reported closed")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// A fresh yes from the server lets the device in again.
+	n.control.setThen(nil)
+	b := n.join(bob, n.control.issue(t, bob, alice))
+	a := n.join(alice, ticket)
+	a.send(Frame{Type: TypeSend, Key: bob, Payload: wgPayload(1)})
+	if f, ok := recvData(b, 2*time.Second); !ok || f.Type != TypeRecv || f.Key != alice {
+		t.Fatalf("after a fresh admission bob got %+v %v", f, ok)
+	}
+}
+
+// TestTicketUpdateWhileAdmitting: the server says yes with one set and,
+// right behind it, sends a smaller one. The session that then opens is
+// held to the later set, not to the answer its request carried back.
+func TestTicketUpdateWhileAdmitting(t *testing.T) {
+	n := newRelayNode(t, time.Second)
+	alice, bob, carol := newKey(t), newKey(t), newKey(t)
+	b := n.join(bob, n.control.issue(t, bob, alice))
+	c := n.join(carol, n.control.issue(t, carol, alice))
+
+	// Also for a device that already has a session, whose reconnect
+	// must not bring back what an update took away meanwhile.
+	for round, ticket := range [][]byte{n.control.issue(t, alice, bob, carol), n.control.issue(t, alice, bob, carol)} {
+		n.control.setThen(func(k Key) {
+			if !n.handler.Update(k, []Key{carol}) {
+				t.Error("the update behind the answer was dropped")
+			}
+		})
+		a := n.join(alice, ticket)
+		n.control.setThen(nil)
+		a.send(Frame{Type: TypeSend, Key: bob, Payload: wgPayload(1)})
+		if f, ok := recvData(a, 2*time.Second); !ok || f.Type != TypePeerGone || f.Key != bob {
+			t.Fatalf("round %d: alice got %+v %v, want PEER_GONE for the key the update removed", round, f, ok)
+		}
+		if f, ok := recvData(b, 100*time.Millisecond); ok {
+			t.Fatalf("round %d: bob got %+v through a set the server had replaced", round, f)
+		}
+		a.send(Frame{Type: TypeSend, Key: carol, Payload: wgPayload(2)})
+		if f, ok := recvData(c, 2*time.Second); !ok || f.Type != TypeRecv || f.Key != alice {
+			t.Fatalf("round %d: carol got %+v %v", round, f, ok)
+		}
+	}
+}
+
+// TestTicketGrantNobodyCameFor: an answer that arrives after its
+// request gave up is given back, and leaves nothing behind.
+func TestTicketGrantNobodyCameFor(t *testing.T) {
+	n := newRelayNode(t, time.Second)
+	alice, bob := newKey(t), newKey(t)
+	g := n.handler.Grant(Admission{Key: alice, Visible: []Key{bob}})
+	if g.Key() != alice || !n.vis.Known(alice) {
+		t.Fatal("a grant records what its device may reach")
+	}
+	n.handler.Release(g)
+	if n.vis.Known(alice) {
+		t.Error("a released grant left its visibility set behind")
+	}
+	select {
+	case k := <-n.closed:
+		if k != alice {
+			t.Error("closed reported for another key")
+		}
+	case <-time.After(time.Second):
+		t.Error("the server was not told the device is not here")
+	}
+	// Giving it back twice, or after a revocation, changes nothing.
+	n.handler.Release(g)
+	g2 := n.handler.Grant(Admission{Key: alice, Visible: []Key{bob}})
+	n.handler.Release(g)
+	if !n.vis.Known(alice) {
+		t.Error("a stale release took a newer grant's set away")
+	}
+	n.handler.Revoke(alice)
+	n.handler.Release(g2)
+	select {
+	case <-n.closed:
+		t.Error("a release after the revocation was reported")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestServeIfRefuses(t *testing.T) {
+	srv := NewServer(visFunc(func(Key, Key) bool { return true }), ServerOptions{})
+	defer srv.Close()
+	key := newKey(t)
+	client, server := net.Pipe()
+	defer func() { _ = client.Close() }()
+	if err := srv.ServeIf(context.Background(), server, key, func() bool { return false }); !errors.Is(err, ErrNotAdmitted) {
+		t.Fatalf("ServeIf with a no: %v", err)
+	}
+	if srv.Connected(key) {
+		t.Error("a refused session was registered")
+	}
+	if _, err := client.Read(make([]byte, 1)); err == nil {
+		t.Error("the refused connection was left open")
 	}
 }

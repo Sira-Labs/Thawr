@@ -126,10 +126,24 @@ type session struct {
 	refilled   time.Time
 }
 
+// ErrNotAdmitted is returned by ServeIf when the session was refused at
+// the moment it would have been registered.
+var ErrNotAdmitted = errors.New("relay: session no longer admitted")
+
 // Serve runs one session on conn for the peer with public key key until
 // the connection closes, ctx ends or the session is replaced by a newer
 // connection for the same key. It returns nil on a clean close.
 func (s *Server) Serve(ctx context.Context, conn net.Conn, key Key) error {
+	return s.ServeIf(ctx, conn, key, nil)
+}
+
+// ServeIf is Serve with a last word for the caller: admitted is asked
+// under the same lock that registers the session, and a no closes conn
+// and returns ErrNotAdmitted. A caller that revokes a key by first
+// making admitted say no and then calling Prune therefore cannot miss a
+// session: it was either refused here or is there to be pruned.
+// admitted must not call back into the Server.
+func (s *Server) ServeIf(ctx context.Context, conn net.Conn, key Key, admitted func() bool) error {
 	sess := &session{srv: s, key: key, conn: conn, out: make(chan Frame, s.opts.QueueSize), done: make(chan struct{}),
 		gone: map[Key]time.Time{}, tokens: float64(s.rate.Load()), refilled: s.opts.Now()}
 	s.mu.Lock()
@@ -137,6 +151,11 @@ func (s *Server) Serve(ctx context.Context, conn net.Conn, key Key) error {
 		s.mu.Unlock()
 		_ = conn.Close()
 		return ErrServerClosed
+	}
+	if admitted != nil && !admitted() {
+		s.mu.Unlock()
+		_ = conn.Close()
+		return ErrNotAdmitted
 	}
 	if old, ok := s.sessions[key]; ok {
 		old.close()

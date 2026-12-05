@@ -990,11 +990,17 @@ tree that followed. One commit each, highest severity first.
       - S8-3a: a ticket travels in the Authorization header as
         base64url without padding; the spec said "Bearer <ticket>" and
         now says how 32 bytes become text.
-      - S8-3a: the handler counts admissions per device instead of
-        asking whether a session exists, because a reconnecting device
+      - S8-3a: the server's answers, updates and revocations mean what
+        they mean in the order of its stream, so the handler takes them
+        in that order: whoever reads the stream calls `Grant`, `Update`
+        and `Revoke` in line, and a request only carries a grant back.
+        A revocation voids every grant made before it, and a session is
+        registered only while its grant stands (review of #76).
+      - S8-3a: the handler counts grants per device instead of asking
+        whether a session exists, because a reconnecting device
         overlaps with its old session: what it may reach is forgotten
-        with the last of them, and a late update or a late end of the
-        old session cannot wipe or revive a set.
+        with the last of them. An admitted request that opens no
+        session is reported closed, since the server counts it.
       - S8-3a: no answer from the server is 503 with Retry-After, not
         401: the ticket may be good, and the device should fall back
         to the server's relay, not throw the ticket away.
