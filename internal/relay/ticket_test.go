@@ -588,8 +588,16 @@ func TestTicketGrantNobodyCameFor(t *testing.T) {
 	if !n.vis.Known(alice) {
 		t.Error("a stale release took a newer grant's set away")
 	}
+	// Revoked while the grant is still held: an update that arrives
+	// before the holder lets go finds nothing to apply to.
 	n.handler.Revoke(alice)
+	if n.handler.Update(alice, []Key{bob}) || n.vis.Known(alice) {
+		t.Error("an update between the revocation and the release was applied")
+	}
 	n.handler.Release(g2)
+	if n.vis.Known(alice) {
+		t.Error("the late release brought the set back")
+	}
 	select {
 	case <-n.closed:
 		t.Error("a release after the revocation was reported")
