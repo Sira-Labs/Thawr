@@ -908,8 +908,14 @@ tree that followed. One commit each, highest severity first.
       by the device and listed per peer, `absent` feeding the reach
       request). S8-2b5 is done (2026-11-30: the `relay` label on the
       relay metrics, the "Relays" table in the admin UI), and with it
-      S8-2: the server's side of relay nodes is complete. Open: S8-3
-      `thawr relay` (the relay node itself), then S8-4 client.
+      S8-2: the server's side of relay nodes is complete. S8-3 does
+      not fit one run either: S8-3a is done (2026-12-05: ticket
+      admission and server-fed visibility in `internal/relay`). Open:
+      S8-3b (`internal/relaynode`: register, the `Attach` stream with
+      heartbeats and directives, reconnect and the server grace
+      period, the state directory), S8-3c (`thawr relay up | status |
+      install`, the netns test with one relay, the threat model rows).
+      Then S8-4 client.
       - S8-2a: nothing calls `control.Relays` yet, so no behaviour
         changes; migration 0008 adds three empty tables.
       - S8-2a: the server keeps issued tickets in memory so a device
@@ -981,6 +987,26 @@ tree that followed. One commit each, highest severity first.
         the device's tickets in memory until a later attempt is on
         record. A restart forgets the suspension; then only the
         tickets' own expiry is left (review of #71).
+      - S8-3a: a ticket travels in the Authorization header as
+        base64url without padding; the spec said "Bearer <ticket>" and
+        now says how 32 bytes become text.
+      - S8-3a: the handler counts admissions per device instead of
+        asking whether a session exists, because a reconnecting device
+        overlaps with its old session: what it may reach is forgotten
+        with the last of them, and a late update or a late end of the
+        old session cannot wipe or revive a set.
+      - S8-3a: no answer from the server is 503 with Retry-After, not
+        401: the ticket may be good, and the device should fall back
+        to the server's relay, not throw the ticket away.
+      - S8-3a: a node secret presented to a relay node is treated like
+        any other string that is no ticket here; it is never compared
+        with anything and never logged.
+      - S8-3a: the rate limit from `admitted` replaces the relay
+        server's limit as a whole; it is one server-wide setting, so
+        every admission carries the same number.
+      - S8-3a: the grace period after losing the server
+        (`TestServerGrace` in the spec's list) comes with S8-3b, where
+        the stream that can be lost exists.
       - S8-2b5: only online relay nodes have metric samples. An offline
         node's last heartbeat would read as current, and a series that
         ends is how a scrape says a source is gone.

@@ -137,7 +137,8 @@ whole control-plane identity.
   lifetime is replaced in the next netmap (the keepalive resend is
   enough); the old one stays valid until it expires.
 - The device opens `GET /relay` on the relay's `public_url` with
-  `Upgrade: thawr-relay/1` and `Authorization: Bearer <ticket>`,
+  `Upgrade: thawr-relay/1` and `Authorization: Bearer <ticket>` (the
+  ticket as base64url without padding, 43 characters),
   verifying the relay's certificate against the fingerprint from the
   netmap and nothing else (no CA, no hostname check).
 - The relay passes the ticket to the server in `admit`. The server

@@ -69,6 +69,13 @@ when one exists, and GitHub's generated notes otherwise.
   on the `Control` service and a node secret nothing here. Devices
   are not told about relay nodes yet, so nothing changes for them.
 
+- Relay nodes, the relay's side of a device connection (spec 016, not
+  yet reachable from a command): the relay server can admit a device
+  by the ticket from its netmap instead of a node secret, asking the
+  server to check it, and forwards between the keys the server named
+  for that device. Without the server's answer nobody is let in.
+  `thawr relay` itself follows.
+
 - Admin UI: a "Relays" table under the peers table lists the
   registered relay nodes with URL, online or offline since, sessions,
   version and registration time (spec 016); admins only, like the API
