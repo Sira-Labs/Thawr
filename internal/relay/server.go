@@ -83,12 +83,24 @@ type Server struct {
 	closed   bool
 
 	frames, bytes, drops, violations atomic.Uint64
+	// rate is the per-session SEND limit in bytes per second, 0 for
+	// none. It starts as ServerOptions.MaxBytesPerSecond; a relay node
+	// replaces it with what the server sends (spec 016).
+	rate atomic.Int64
 }
 
 // NewServer returns an empty relay.
 func NewServer(vis Visibility, opts ServerOptions) *Server {
 	opts = opts.withDefaults()
-	return &Server{vis: vis, opts: opts, log: opts.Logger, sessions: map[Key]*session{}}
+	s := &Server{vis: vis, opts: opts, log: opts.Logger, sessions: map[Key]*session{}}
+	s.rate.Store(int64(max(opts.MaxBytesPerSecond, 0)))
+	return s
+}
+
+// SetMaxBytesPerSecond replaces the per-session SEND limit; 0 or less
+// removes it. Sessions that are open pick it up with their next frame.
+func (s *Server) SetMaxBytesPerSecond(n int) {
+	s.rate.Store(int64(max(n, 0)))
 }
 
 // ErrServerClosed is returned by Serve after Close.
@@ -119,7 +131,7 @@ type session struct {
 // connection for the same key. It returns nil on a clean close.
 func (s *Server) Serve(ctx context.Context, conn net.Conn, key Key) error {
 	sess := &session{srv: s, key: key, conn: conn, out: make(chan Frame, s.opts.QueueSize), done: make(chan struct{}),
-		gone: map[Key]time.Time{}, tokens: float64(s.opts.MaxBytesPerSecond), refilled: s.opts.Now()}
+		gone: map[Key]time.Time{}, tokens: float64(s.rate.Load()), refilled: s.opts.Now()}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -232,7 +244,7 @@ func (sess *session) forward(f Frame) error {
 
 // allowBytes applies the per-session token bucket (1 s burst).
 func (sess *session) allowBytes(n int) bool {
-	rate := sess.srv.opts.MaxBytesPerSecond
+	rate := sess.srv.rate.Load()
 	if rate <= 0 {
 		return true
 	}
