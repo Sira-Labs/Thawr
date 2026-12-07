@@ -295,6 +295,18 @@ func (h *TicketHandler) Revoke(key Key) {
 	h.srv.Prune(func(k Key) bool { return k != key })
 }
 
+// RevokeAll ends every session and forgets every grant: the relay node
+// has been without the server for longer than it vouches for what it
+// last heard, or the server is back and knows none of the sessions from
+// before. Devices return with their tickets.
+func (h *TicketHandler) RevokeAll() {
+	h.mu.Lock()
+	h.admitted = map[Key]*admittedKey{}
+	h.vis.Clear()
+	h.mu.Unlock()
+	h.srv.Prune(func(Key) bool { return false })
+}
+
 // headerHasToken reports whether a comma-separated header lists token.
 func headerHasToken(h http.Header, name, token string) bool {
 	for _, v := range h.Values(name) {

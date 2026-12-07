@@ -621,3 +621,38 @@ func TestServeIfRefuses(t *testing.T) {
 		t.Error("the refused connection was left open")
 	}
 }
+
+// TestTicketRevokeAll: when the relay node stops vouching for what it
+// last heard, every session ends, nothing is reported for them, and a
+// device is back only with a new answer from the server.
+func TestTicketRevokeAll(t *testing.T) {
+	n := newRelayNode(t, time.Second)
+	alice, bob := newKey(t), newKey(t)
+	aliceTicket := n.control.issue(t, alice, bob)
+	a := n.join(alice, aliceTicket)
+	b := n.join(bob, n.control.issue(t, bob, alice))
+	held := n.handler.Grant(Admission{Key: alice, Visible: []Key{bob}})
+
+	n.handler.RevokeAll()
+	if !a.closed(3*time.Second) || !b.closed(3*time.Second) {
+		t.Fatal("a session outlived RevokeAll")
+	}
+	if n.vis.Known(alice) || n.vis.Known(bob) {
+		t.Error("a visibility set outlived RevokeAll")
+	}
+	if n.handler.Update(alice, []Key{bob}) {
+		t.Error("an update after RevokeAll was applied")
+	}
+	n.handler.Release(held)
+	waitFor(t, "sessions gone", func() bool { return !n.srv.Connected(alice) && !n.srv.Connected(bob) })
+	select {
+	case <-n.closed:
+		t.Error("the end of a session closed by RevokeAll was reported")
+	case <-time.After(150 * time.Millisecond):
+	}
+	// The same ticket opens a session again once the server says yes.
+	n.join(alice, aliceTicket)
+	if !n.vis.Known(alice) {
+		t.Error("a device admitted after RevokeAll has no visibility set")
+	}
+}
