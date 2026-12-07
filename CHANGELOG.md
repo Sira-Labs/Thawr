@@ -83,7 +83,8 @@ when one exists, and GitHub's generated notes otherwise.
   and reconnects. When the server is lost the node admits nobody,
   keeps its sessions for the grace period (5 min by default) and
   then closes them. The server now answers a relay's `hello` with
-  `attached`.
+  `attached`, and a relay's `closed` report names the admission it
+  covers, so a device that came back in the meantime stays tracked.
 
 - Admin UI: a "Relays" table under the peers table lists the
   registered relay nodes with URL, online or offline since, sessions,
@@ -134,6 +135,9 @@ when one exists, and GitHub's generated notes otherwise.
 
 ### Fixed
 
+- `thawr client up --server https://[2001:db8::1]`: an IPv6 literal
+  without a port was dialled with doubled brackets and never
+  connected.
 - Relay client: a peer that needed the relay at the moment the idle
   relay connection was being closed could stay without a connection
   until another relayed peer appeared. The decision to close and the

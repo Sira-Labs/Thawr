@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sira-labs/thawr/internal/fsperm"
+	"github.com/sira-labs/thawr/internal/client"
 )
 
 // File names inside the state directory.
@@ -127,16 +127,27 @@ func Forget(dir string) error {
 	return errors.Join(errs...)
 }
 
-// writeSecret replaces dir/name with data through a new, uniquely named
-// temporary file, so the file is 0600 from its first byte and a reader
-// never sees half of it. The directory is created 0700 and, on Windows,
-// restricted to administrators on every write.
-func writeSecret(dir, name string, data []byte) error {
+// secureDir makes dir, creating it when needed, a place only its owner
+// reaches: 0700 on Unix, administrators on Windows. A directory that
+// was there before with wider access is narrowed, since whoever can
+// write to it can swap the files that say which server the relay
+// trusts.
+func secureDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("relaynode: create %s: %w", dir, err)
 	}
-	if err := fsperm.RestrictToAdmins(dir); err != nil {
+	if err := restrictDir(dir); err != nil {
 		return fmt.Errorf("relaynode: restrict %s: %w", dir, err)
+	}
+	return nil
+}
+
+// writeSecret replaces dir/name with data through a new, uniquely named
+// temporary file, so the file is 0600 from its first byte and a reader
+// never sees half of it. The directory is secured on every write.
+func writeSecret(dir, name string, data []byte) error {
+	if err := secureDir(dir); err != nil {
+		return err
 	}
 	f, err := os.CreateTemp(dir, name+".*.tmp")
 	if err != nil {
@@ -151,7 +162,9 @@ func writeSecret(dir, name string, data []byte) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("relaynode: write %s: %w", name, werr)
 	}
-	if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
+	// On Windows a scanner reading the old file can refuse the rename
+	// for a moment; the client's replace waits for it.
+	if err := client.ReplaceFile(tmp, filepath.Join(dir, name)); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("relaynode: rename %s: %w", name, err)
 	}

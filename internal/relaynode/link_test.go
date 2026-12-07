@@ -164,7 +164,7 @@ func (e *linkEnv) open(ctx context.Context) (*fakeStream, <-chan error) {
 		_, err := e.link.session(ctx)
 		done <- err
 	}()
-	s := <-e.streams
+	s := e.stream()
 	hello := e.event(s).GetHello()
 	if hello == nil || hello.GetVersion() != "0.2.0" || hello.GetPublicUrl() != "https://relay.example:443" || !strings.HasPrefix(hello.GetTlsFingerprint(), "sha256:") {
 		e.t.Fatalf("the first event is %v, want hello", hello)
@@ -179,6 +179,18 @@ func (e *linkEnv) attach(ctx context.Context) (*fakeStream, <-chan error) {
 	s.directives <- &thawrv1.RelayDirective{Directive: &thawrv1.RelayDirective_Attached{Attached: &thawrv1.RelayAttached{ServerVersion: "9.9.9"}}}
 	e.eventually("attached", func() bool { return e.link.Status().Attached })
 	return s, done
+}
+
+// stream returns the next stream the link opened.
+func (e *linkEnv) stream() *fakeStream {
+	e.t.Helper()
+	select {
+	case s := <-e.streams:
+		return s
+	case <-time.After(3 * time.Second):
+		e.t.Fatal("the link opened no stream")
+		return nil
+	}
 }
 
 func (e *linkEnv) event(s *fakeStream) *thawrv1.RelayEvent {
@@ -267,6 +279,15 @@ func TestNewLinkValidates(t *testing.T) {
 	if _, err := NewLink(opts); err == nil {
 		t.Error("a negative grace period was accepted")
 	}
+	opts = e.link.opts
+	opts.MinBackoff, opts.MaxBackoff = 2*time.Second, time.Second
+	if _, err := NewLink(opts); err == nil {
+		t.Error("a shortest wait above the longest was accepted")
+	}
+	opts.MaxBackoff = opts.MinBackoff
+	if _, err := NewLink(opts); err != nil {
+		t.Errorf("equal bounds: %v", err)
+	}
 }
 
 // TestLinkAdmit: nobody is admitted before the server took the stream;
@@ -304,19 +325,30 @@ func TestLinkAdmit(t *testing.T) {
 		t.Errorf("refused: %+v", o)
 	}
 
-	// A yes without a usable key opens nothing.
-	q3, ans := e.ask(ctx, s)
-	s.directives <- &thawrv1.RelayDirective{Directive: &thawrv1.RelayDirective_Admitted{Admitted: &thawrv1.RelayAdmitted{RequestId: q3.GetRequestId(), PeerKey: []byte("short")}}}
-	if o := e.outcome(ans); !errors.Is(o.err, relay.ErrTicketRefused) {
-		t.Errorf("admitted without a key: %+v", o)
+	// A yes that cannot be read opens nothing, and is no refusal: the
+	// device is told to come back. Nothing of it is applied.
+	carol := testKey(t)
+	for name, unreadable := range map[string]*thawrv1.RelayAdmitted{
+		"no device key":           {PeerKey: []byte("short")},
+		"a visible key too short": {PeerKey: carol[:], VisibleKeys: [][]byte{bob[:], []byte("short")}},
+	} {
+		q3, ans := e.ask(ctx, s)
+		unreadable.RequestId = q3.GetRequestId()
+		s.directives <- &thawrv1.RelayDirective{Directive: &thawrv1.RelayDirective_Admitted{Admitted: unreadable}}
+		if o := e.outcome(ans); !errors.Is(o.err, ErrServerAway) {
+			t.Errorf("%s: %+v", name, o)
+		}
+	}
+	if e.vis.Known(carol) {
+		t.Error("an answer with an unreadable key was applied in part")
 	}
 
 	// The last session of a device ending is reported, an absent
 	// destination too.
 	e.sessions.Release(first.grant)
 	e.link.Absent(alice, bob)
-	if c := e.event(s).GetClosed(); c == nil || string(c.GetPeerKey()) != string(alice[:]) {
-		t.Errorf("closed event: %v", c)
+	if c := e.event(s).GetClosed(); c == nil || string(c.GetPeerKey()) != string(alice[:]) || c.GetRequestId() != q.GetRequestId() {
+		t.Errorf("closed event: %v, want alice's with the admission it ends", c)
 	}
 	if a := e.event(s).GetAbsent(); a == nil || string(a.GetSrc()) != string(alice[:]) || string(a.GetDst()) != string(bob[:]) {
 		t.Errorf("absent event: %v", a)
@@ -340,7 +372,7 @@ func TestLinkDirectivesInOrder(t *testing.T) {
 		t.Fatalf("a question that gave up returned %+v", o)
 	}
 	visibility := func(key relay.Key, visible ...relay.Key) *thawrv1.RelayDirective {
-		keys := [][]byte{[]byte("not a key")}
+		keys := [][]byte{}
 		for _, k := range visible {
 			keys = append(keys, k[:])
 		}
@@ -357,10 +389,18 @@ func TestLinkDirectivesInOrder(t *testing.T) {
 	s.directives <- &thawrv1.RelayDirective{Directive: &thawrv1.RelayDirective_Revoke{Revoke: &thawrv1.RelayRevoke{PeerKey: bob[:]}}}
 	s.directives <- visibility(bob, alice)
 	s.directives <- &thawrv1.RelayDirective{Directive: &thawrv1.RelayDirective_Revoke{Revoke: &thawrv1.RelayRevoke{PeerKey: []byte("x")}}}
+	s.directives <- &thawrv1.RelayDirective{Directive: &thawrv1.RelayDirective_Visibility{Visibility: &thawrv1.RelayVisibility{PeerKey: []byte("x")}}}
 	e.outcome(ans)
+	// An update the relay cannot read in full is not applied in part:
+	// the device's sessions end.
+	q3, ans := e.ask(ctx, s)
+	s.directives <- admittedDirective(q3.GetRequestId(), alice, bob)
+	e.outcome(ans)
+	s.directives <- &thawrv1.RelayDirective{Directive: &thawrv1.RelayDirective_Visibility{Visibility: &thawrv1.RelayVisibility{
+		PeerKey: alice[:], VisibleKeys: [][]byte{bob[:], []byte("not a key")}}}}
 
-	want := fmt.Sprintf("revoke-all grant:%x:1:4096 release:%x grant:%x:1:4096 update:%x:0 revoke:%x update:%x:1",
-		alice[:2], alice[:2], bob[:2], bob[:2], bob[:2], bob[:2])
+	want := fmt.Sprintf("revoke-all grant:%x:1:4096 release:%x grant:%x:1:4096 update:%x:0 revoke:%x update:%x:1 grant:%x:1:4096 revoke:%x",
+		alice[:2], alice[:2], bob[:2], bob[:2], bob[:2], bob[:2], alice[:2], alice[:2])
 	e.eventually("directives applied", func() bool { return e.sessions.log() == want })
 	if e.vis.Known(alice) || e.vis.Known(bob) {
 		t.Error("a released or revoked device kept its visibility set")
@@ -502,11 +542,11 @@ func TestLinkRunReconnects(t *testing.T) {
 		e.link.Run(ctx)
 	}()
 	attached := &thawrv1.RelayDirective{Directive: &thawrv1.RelayDirective_Attached{Attached: &thawrv1.RelayAttached{}}}
-	first := <-e.streams
+	first := e.stream()
 	first.directives <- attached
 	e.eventually("attached", func() bool { return e.link.Status().Attached })
 	first.fail <- errors.New("gone")
-	second := <-e.streams
+	second := e.stream()
 	second.directives <- attached
 	e.eventually("attached again", func() bool { return e.link.Status().Attached })
 	alice := testKey(t)

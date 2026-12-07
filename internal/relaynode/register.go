@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
 
 	thawrv1 "github.com/sira-labs/thawr/internal/api/proto/thawr/v1"
 	"github.com/sira-labs/thawr/internal/client"
@@ -51,19 +53,24 @@ func (e *FingerprintError) Error() string {
 		e.Server, e.Observed, e.Observed)
 }
 
+// ErrPublicURL is returned for a public URL that is not exactly
+// https://host:port. The URL is not repeated in the error: what was
+// typed may hold a password.
+var ErrPublicURL = errors.New("relaynode: the public url must be https://host:port, with a port between 1 and 65535 and nothing else")
+
 // ValidatePublicURL checks what the server will check: https, a host, a
 // port, and nothing else. It returns the host the relay's certificate
 // is issued for.
 func ValidatePublicURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "", fmt.Errorf("relaynode: public url %q: %w", raw, err)
+		return "", ErrPublicURL
 	}
-	if u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-		return "", fmt.Errorf("relaynode: public url %q must be https://host:port", raw)
+	if u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
+		return "", ErrPublicURL
 	}
 	if port, err := strconv.Atoi(u.Port()); err != nil || port < 1 || port > 65535 {
-		return "", fmt.Errorf("relaynode: public url %q needs a port between 1 and 65535", raw)
+		return "", ErrPublicURL
 	}
 	return u.Hostname(), nil
 }
@@ -140,7 +147,14 @@ func Register(ctx context.Context, opts RegisterOptions) (State, error) {
 		Token: opts.Token, Name: opts.Name, PublicUrl: opts.PublicURL, TlsFingerprint: ownFingerprint, Version: opts.Version,
 	})
 	if err != nil {
-		return State{}, fmt.Errorf("relaynode: register: %w", err)
+		switch status.Code(err) {
+		case codes.PermissionDenied, codes.InvalidArgument, codes.Unauthenticated, codes.Unimplemented:
+			// The server said no before it registered anything.
+			return State{}, fmt.Errorf("relaynode: register: %w", err)
+		}
+		// No answer is not a no: the server may have registered the
+		// relay and used up the token while its answer was lost.
+		return State{}, fmt.Errorf("relaynode: register: %w; if `thawr admin relay list` on the server now shows this relay, delete it and register with a new token", err)
 	}
 	if resp.GetRelayId() == "" || resp.GetRelaySecret() == "" {
 		return State{}, errors.New("relaynode: register: the server's answer names no relay")

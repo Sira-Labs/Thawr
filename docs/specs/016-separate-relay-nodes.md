@@ -94,7 +94,10 @@ On `Attach` the relay sends, as `RelayEvent`:
   usable again without re-enrolling.
 - `heartbeat` every 10 s with sessions, frames, bytes and drops.
 - `admit(request_id, ticket)` when a device presents a ticket.
-- `closed(peer_key)` when a session ends.
+- `closed(peer_key, request_id)` when a device's last session ends,
+  with the id of the last admission that session rested on. The server
+  keeps a session it admitted with a later request: the device came
+  back before the report arrived.
 - `absent(src, dst)` when a device sends to a visible peer that has no
   session here (rate limited as in spec 005).
 
@@ -111,7 +114,9 @@ The server sends, as `RelayDirective`:
   ticket withdrawn; the relay closes that session within 5 s.
 
 The relay answers the visibility check of spec 005 from the sets it was
-sent, never by asking per frame. An `absent` event feeds the server's
+sent, never by asking per frame. A directive it cannot read in full is
+not applied in part: an unreadable `admitted` lets nobody in (`503`),
+an unreadable `visibility` ends that device's sessions. An `absent` event feeds the server's
 existing reach request (spec 004), so the destination joins that relay
 the same way it joins the server's relay today.
 

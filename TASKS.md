@@ -1025,6 +1025,25 @@ tree that followed. One commit each, highest severity first.
         and the devices come back with their tickets: one reconnect
         instead of sessions nobody updates or revokes. Re-admitting
         them in place would mean keeping tickets on the relay.
+      - S8-3b: `closed` now carries the id of the last admission it
+        covers, and the server keeps a session admitted after that.
+        A device that left and came back could otherwise be dropped
+        from the server's tracking by the late report of its leaving
+        and get no more updates or revocations (review of #77).
+      - S8-3b: a directive with a key that cannot be read is not
+        applied in part. An unreadable `admitted` is 503, not 401;
+        an unreadable `visibility` ends the device's sessions, since
+        neither the old nor the new set can be trusted (review of
+        #77).
+      - S8-3b: a state directory that already exists with access for
+        others is narrowed to 0700 on every write and at start; the
+        node does not refuse to start over it (review of #77).
+      - S8-3b: an invalid public URL is never repeated in the error,
+        because a pasted URL can hold a password; a trailing `?` is
+        refused on both sides (review of #77).
+      - S8-3b: `client.ServerAddr` doubled the brackets of an IPv6
+        literal without a port; fixed there, since the relay node
+        uses the same helper (review of #77).
       - S8-3b: the grace period only starts for a stream the server
         took; `--server-grace 0` is the zero value of the option, so
         the command, not the package, supplies the 5 min default.
@@ -1032,9 +1051,9 @@ tree that followed. One commit each, highest severity first.
         pings (20 s, 10 s to answer). The server needs no setting for
         them, since gRPC is served by net/http there.
       - S8-3b: the relay secret has its own file (`relay.secret`),
-        as the spec lists it, and is never in `relay.json`. The node
-        writes its files without the client's rename retry on
-        Windows: it writes them at registration, not while running.
+        as the spec lists it, and is never in `relay.json`. Files
+        are replaced with the client's rename (`client.ReplaceFile`),
+        which waits out a scanner on Windows.
       - S8-3b: `Forget` keeps the TLS key, so a relay registered
         again keeps its fingerprint.
       - S8-3b: the node test runs a real control plane (the gRPC

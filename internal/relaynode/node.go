@@ -86,6 +86,11 @@ func New(opts Options) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A directory that was opened up since the last write is closed
+	// again before the secret is read from it.
+	if err := secureDir(opts.StateDir); err != nil {
+		return nil, err
+	}
 	secret, err := LoadSecret(opts.StateDir)
 	if err != nil {
 		return nil, err
@@ -119,7 +124,7 @@ func New(opts Options) (*Node, error) {
 	n.srv = relay.NewServer(vis, relay.ServerOptions{Now: opts.Now, Logger: opts.Logger,
 		Absent: func(src, dst relay.Key) { n.link.Absent(src, dst) }})
 	n.handler = relay.NewTicketHandler(n.srv, vis, nil, relay.TicketHandlerOptions{Logger: opts.Logger,
-		Closed: func(k relay.Key) { n.link.Closed(k) }})
+		Closed: func(k relay.Key, last uint64) { n.link.Closed(k, last) }})
 	n.link, err = NewLink(LinkOptions{
 		Connect: func(ctx context.Context) (Stream, error) {
 			return control.Attach(metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+secret))
@@ -137,14 +142,16 @@ func New(opts Options) (*Node, error) {
 }
 
 // Run serves until ctx is done. It returns an error only when the
-// listener cannot be opened or fails.
+// listener cannot be opened or fails. A node whose listener could not
+// be opened can be run again; one that has served cannot, since its
+// connection to the server is closed with it.
 func (n *Node) Run(ctx context.Context) error {
-	defer func() { _ = n.conn.Close() }()
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", n.opts.Listen)
 	if err != nil {
 		return fmt.Errorf("relaynode: listen on %s: %w", n.opts.Listen, err)
 	}
+	defer func() { _ = n.conn.Close() }()
 	addr := ln.Addr().String()
 	n.addr.Store(&addr)
 	mux := http.NewServeMux()

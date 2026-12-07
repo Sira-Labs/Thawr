@@ -147,6 +147,9 @@ func NewLink(opts LinkOptions) (*Link, error) {
 	if opts.MaxBackoff <= 0 {
 		opts.MaxBackoff = 60 * time.Second
 	}
+	if opts.MinBackoff > opts.MaxBackoff {
+		return nil, errors.New("relaynode: the shortest wait between attempts must not exceed the longest")
+	}
 	if opts.GraceCheck <= 0 {
 		opts.GraceCheck = time.Second
 	}
@@ -306,13 +309,28 @@ func (l *Link) handle(d *thawrv1.RelayDirective) bool {
 		}
 		l.mu.Unlock()
 	case *thawrv1.RelayDirective_Visibility:
-		if key, ok := toKey(v.Visibility.GetPeerKey()); ok {
-			l.opts.Sessions.Update(key, toKeys(v.Visibility.GetVisibleKeys()))
+		key, ok := toKey(v.Visibility.GetPeerKey())
+		if !ok {
+			l.log.Warn("relay: visibility update without a usable key dropped")
+			break
 		}
-	case *thawrv1.RelayDirective_Revoke:
-		if key, ok := toKey(v.Revoke.GetPeerKey()); ok {
+		visible, ok := toKeys(v.Visibility.GetVisibleKeys())
+		if !ok {
+			// What the device may reach now is unknown, and what it could
+			// reach before no longer holds: its sessions end and it comes
+			// back with its ticket.
+			l.log.Warn("relay: visibility update with an unreadable key; the device's sessions are closed")
 			l.opts.Sessions.Revoke(key)
+			break
 		}
+		l.opts.Sessions.Update(key, visible)
+	case *thawrv1.RelayDirective_Revoke:
+		key, ok := toKey(v.Revoke.GetPeerKey())
+		if !ok {
+			l.log.Warn("relay: revocation without a usable key dropped")
+			break
+		}
+		l.opts.Sessions.Revoke(key)
 	}
 	return false
 }
@@ -322,20 +340,22 @@ func (l *Link) handle(d *thawrv1.RelayDirective) bool {
 func (l *Link) admitted(a *thawrv1.RelayAdmitted) {
 	id := a.GetRequestId()
 	key, ok := toKey(a.GetPeerKey())
+	visible, visOK := toKeys(a.GetVisibleKeys())
 	l.mu.Lock()
 	ch, waiting := l.pending[id]
 	delete(l.pending, id)
-	if !ok {
-		// A yes that names no device opens nothing.
+	if !ok || !visOK {
+		// A yes that cannot be read opens nothing, and it is no refusal
+		// either: the device keeps its ticket and tries again.
 		if waiting {
-			ch <- admitResult{err: relay.ErrTicketRefused}
+			ch <- admitResult{err: ErrServerAway}
 		}
 		l.mu.Unlock()
-		l.log.Warn("relay: the server admitted a ticket without a usable key")
+		l.log.Warn("relay: the server's answer to a ticket names a key that cannot be read")
 		return
 	}
-	grant := l.opts.Sessions.Grant(relay.Admission{Key: key, Visible: toKeys(a.GetVisibleKeys()),
-		MaxBytesPerSecond: int(min(a.GetMaxBytesPerSecond(), math.MaxInt32))})
+	grant := l.opts.Sessions.Grant(relay.Admission{Key: key, Visible: visible, Seq: id,
+		MaxBytesPerSecond: int(min(a.GetMaxBytesPerSecond(), uint64(math.MaxInt)))})
 	if waiting {
 		ch <- admitResult{grant: grant}
 	}
@@ -429,10 +449,11 @@ func (l *Link) checkGrace() {
 	l.log.Warn("relay: the server stayed away past the grace period; every session is closed")
 }
 
-// Closed tells the server that a device's last session here has ended;
-// it is the Closed hook of the relay.TicketHandler.
-func (l *Link) Closed(key relay.Key) {
-	l.enqueue(&thawrv1.RelayEvent{Event: &thawrv1.RelayEvent_Closed{Closed: &thawrv1.RelayClosed{PeerKey: key[:]}}})
+// Closed tells the server that a device's last session here has ended,
+// and which of its answers was the last that session rested on; it is
+// the Closed hook of the relay.TicketHandler.
+func (l *Link) Closed(key relay.Key, last uint64) {
+	l.enqueue(&thawrv1.RelayEvent{Event: &thawrv1.RelayEvent_Closed{Closed: &thawrv1.RelayClosed{PeerKey: key[:], RequestId: last}}})
 }
 
 // Absent tells the server that src sent to dst, a peer it may reach
@@ -461,16 +482,18 @@ func toKey(b []byte) (relay.Key, bool) {
 	return k, true
 }
 
-// toKeys reads a list of keys; one that is no key is left out, and the
-// relay then forwards nothing to it.
-func toKeys(list [][]byte) []relay.Key {
+// toKeys reads a list of keys. One entry that is no key spoils the
+// list: the server meant something this relay cannot apply.
+func toKeys(list [][]byte) ([]relay.Key, bool) {
 	keys := make([]relay.Key, 0, len(list))
 	for _, b := range list {
-		if k, ok := toKey(b); ok {
-			keys = append(keys, k)
+		k, ok := toKey(b)
+		if !ok {
+			return nil, false
 		}
+		keys = append(keys, k)
 	}
-	return keys
+	return keys, true
 }
 
 // backoff is exponential from minDelay with ±20 % jitter, capped at

@@ -158,10 +158,16 @@ func TestValidatePublicURL(t *testing.T) {
 		t.Errorf("valid url: %q %v", host, err)
 	}
 	for _, raw := range []string{"", "relay.example.com:443", "http://relay.example.com:443", "https://relay.example.com", "https://relay.example.com:0",
-		"https://relay.example.com:443/relay", "https://user@relay.example.com:443", "https://relay.example.com:443?x=1", "https://:443"} {
-		if _, err := ValidatePublicURL(raw); err == nil {
-			t.Errorf("%q was accepted", raw)
+		"https://relay.example.com:443/relay", "https://user@relay.example.com:443", "https://relay.example.com:443?x=1", "https://relay.example.com:443?",
+		"https://:443", "https://relay.example.com:443#top", "https://relay.example.com:99999", "https://%zz:443"} {
+		if _, err := ValidatePublicURL(raw); !errors.Is(err, ErrPublicURL) {
+			t.Errorf("%q: %v", raw, err)
 		}
+	}
+	// What was typed is not repeated: it may hold a password.
+	typed := "https://operator:" + filepath.Base(t.TempDir()) + "@relay.example.com:443"
+	if _, err := ValidatePublicURL(typed); err == nil || strings.Contains(err.Error(), "operator") || strings.Contains(err.Error(), filepath.Base(t.TempDir())) {
+		t.Errorf("a url with credentials: %v", err)
 	}
 }
 
@@ -190,7 +196,7 @@ func TestStateDir(t *testing.T) {
 		t.Fatalf("secret did not come back: %v", err)
 	}
 	cert, fp, err := LoadOrCreateCert(dir, "relay.example.com", time.Now())
-	if err != nil || !client.ValidFingerprint(fp) || cert.Leaf == nil || cert.Leaf.DNSNames[0] != "relay.example.com" {
+	if err != nil || !client.ValidFingerprint(fp) || cert.Leaf == nil || len(cert.Leaf.DNSNames) != 1 || cert.Leaf.DNSNames[0] != "relay.example.com" {
 		t.Fatalf("certificate: %q %v", fp, err)
 	}
 	if _, again, err := LoadOrCreateCert(dir, "relay.example.com", time.Now()); err != nil || again != fp {
@@ -208,13 +214,32 @@ func TestStateDir(t *testing.T) {
 	}
 
 	if runtime.GOOS != "windows" {
-		if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
-			t.Errorf("state directory mode: %v %v", fi.Mode().Perm(), err)
+		mode := func(path string) os.FileMode {
+			t.Helper()
+			fi, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return fi.Mode().Perm()
+		}
+		if m := mode(dir); m != 0o700 {
+			t.Errorf("state directory mode: %v", m)
 		}
 		for _, name := range []string{StateFile, SecretFile, KeyFile, CertFile} {
-			if fi, err := os.Stat(filepath.Join(dir, name)); err != nil || fi.Mode().Perm() != 0o600 {
-				t.Errorf("%s mode: %v %v", name, fi.Mode().Perm(), err)
+			if m := mode(filepath.Join(dir, name)); m != 0o600 {
+				t.Errorf("%s mode: %v", name, m)
 			}
+		}
+		// A directory that was there before, open to others, is closed
+		// by the next write.
+		if err := os.Chmod(dir, 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveSecret(dir, secret); err != nil {
+			t.Fatal(err)
+		}
+		if m := mode(dir); m != 0o700 {
+			t.Errorf("a directory open to others stayed %v after a write", m)
 		}
 	}
 	entries, err := os.ReadDir(dir)
@@ -431,13 +456,16 @@ func TestNodeWithServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The upgrade is answered before the session is registered.
+	eventually(t, "both sessions registered", func() bool { return node.srv.Connected(aliceKey) && node.srv.Connected(bobKey) })
 	alice.send(bobKey, handshake())
 	if f, ok := bob.recv(); !ok || f.Type != relay.TypeRecv || f.Key != aliceKey || len(f.Payload) != 148 {
 		t.Fatalf("bob got %+v %v", f, ok)
 	}
-	if st := node.Status(); st.Relay.Sessions != 2 || st.Relay.Frames == 0 {
-		t.Errorf("relay counters: %+v", st.Relay)
-	}
+	eventually(t, "the relay counters", func() bool {
+		st := node.Status()
+		return st.Relay.Sessions == 2 && st.Relay.Frames > 0
+	})
 
 	// No ticket, no session: a node secret is none here, nor is a
 	// ticket the server never issued.
@@ -466,6 +494,37 @@ func TestNodeWithServer(t *testing.T) {
 	stop()
 	if _, ok := alice.recv(); ok {
 		t.Error("a session outlived the node")
+	}
+}
+
+// TestNodeRunAgainAfterBindFailure: a node whose port was taken has
+// lost nothing; once the port is free it runs and attaches.
+func TestNodeRunAgainAfterBindFailure(t *testing.T) {
+	cp := newControlPlane(t)
+	dir := filepath.Join(t.TempDir(), "relay")
+	if _, err := Register(context.Background(), RegisterOptions{Server: cp.addr, Token: cp.relayToken("riyadh-1"), Fingerprint: cp.fingerprint,
+		PublicURL: "https://127.0.0.1:8443", StateDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	taken, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // a test listener that only holds the port
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := New(Options{StateDir: dir, Listen: taken.Addr().String(), Grace: time.Minute, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := node.Run(context.Background()); err == nil {
+		t.Fatal("Run on a taken port returned no error")
+	}
+	_ = taken.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- node.Run(ctx) }()
+	eventually(t, "the node attached on its second run", func() bool { return node.Status().Link.Attached })
+	stop()
+	if err := <-done; err != nil {
+		t.Errorf("second Run: %v", err)
 	}
 }
 
