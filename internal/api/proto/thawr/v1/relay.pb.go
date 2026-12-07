@@ -596,6 +596,7 @@ type RelayDirective struct {
 	//	*RelayDirective_Refused
 	//	*RelayDirective_Visibility
 	//	*RelayDirective_Revoke
+	//	*RelayDirective_Attached
 	Directive     isRelayDirective_Directive `protobuf_oneof:"directive"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -674,6 +675,15 @@ func (x *RelayDirective) GetRevoke() *RelayRevoke {
 	return nil
 }
 
+func (x *RelayDirective) GetAttached() *RelayAttached {
+	if x != nil {
+		if x, ok := x.Directive.(*RelayDirective_Attached); ok {
+			return x.Attached
+		}
+	}
+	return nil
+}
+
 type isRelayDirective_Directive interface {
 	isRelayDirective_Directive()
 }
@@ -694,6 +704,10 @@ type RelayDirective_Revoke struct {
 	Revoke *RelayRevoke `protobuf:"bytes,4,opt,name=revoke,proto3,oneof"`
 }
 
+type RelayDirective_Attached struct {
+	Attached *RelayAttached `protobuf:"bytes,5,opt,name=attached,proto3,oneof"`
+}
+
 func (*RelayDirective_Admitted) isRelayDirective_Directive() {}
 
 func (*RelayDirective_Refused) isRelayDirective_Directive() {}
@@ -701,6 +715,57 @@ func (*RelayDirective_Refused) isRelayDirective_Directive() {}
 func (*RelayDirective_Visibility) isRelayDirective_Directive() {}
 
 func (*RelayDirective_Revoke) isRelayDirective_Directive() {}
+
+func (*RelayDirective_Attached) isRelayDirective_Directive() {}
+
+// RelayAttached answers hello, once: the server took the stream and the
+// relay is online. Until it arrives the relay cannot know whether its
+// secret still opens anything. The server knows no session from before
+// this stream, so the relay ends those it kept and their devices come
+// back with their tickets.
+type RelayAttached struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ServerVersion string                 `protobuf:"bytes,1,opt,name=server_version,json=serverVersion,proto3" json:"server_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayAttached) Reset() {
+	*x = RelayAttached{}
+	mi := &file_thawr_v1_relay_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayAttached) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayAttached) ProtoMessage() {}
+
+func (x *RelayAttached) ProtoReflect() protoreflect.Message {
+	mi := &file_thawr_v1_relay_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayAttached.ProtoReflect.Descriptor instead.
+func (*RelayAttached) Descriptor() ([]byte, []int) {
+	return file_thawr_v1_relay_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *RelayAttached) GetServerVersion() string {
+	if x != nil {
+		return x.ServerVersion
+	}
+	return ""
+}
 
 // RelayAdmitted answers an admit: the ticket's device and the keys it
 // may exchange packets with.
@@ -719,7 +784,7 @@ type RelayAdmitted struct {
 
 func (x *RelayAdmitted) Reset() {
 	*x = RelayAdmitted{}
-	mi := &file_thawr_v1_relay_proto_msgTypes[9]
+	mi := &file_thawr_v1_relay_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -731,7 +796,7 @@ func (x *RelayAdmitted) String() string {
 func (*RelayAdmitted) ProtoMessage() {}
 
 func (x *RelayAdmitted) ProtoReflect() protoreflect.Message {
-	mi := &file_thawr_v1_relay_proto_msgTypes[9]
+	mi := &file_thawr_v1_relay_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -744,7 +809,7 @@ func (x *RelayAdmitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayAdmitted.ProtoReflect.Descriptor instead.
 func (*RelayAdmitted) Descriptor() ([]byte, []int) {
-	return file_thawr_v1_relay_proto_rawDescGZIP(), []int{9}
+	return file_thawr_v1_relay_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RelayAdmitted) GetRequestId() uint64 {
@@ -793,7 +858,7 @@ type RelayRefused struct {
 
 func (x *RelayRefused) Reset() {
 	*x = RelayRefused{}
-	mi := &file_thawr_v1_relay_proto_msgTypes[10]
+	mi := &file_thawr_v1_relay_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -805,7 +870,7 @@ func (x *RelayRefused) String() string {
 func (*RelayRefused) ProtoMessage() {}
 
 func (x *RelayRefused) ProtoReflect() protoreflect.Message {
-	mi := &file_thawr_v1_relay_proto_msgTypes[10]
+	mi := &file_thawr_v1_relay_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -818,7 +883,7 @@ func (x *RelayRefused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayRefused.ProtoReflect.Descriptor instead.
 func (*RelayRefused) Descriptor() ([]byte, []int) {
-	return file_thawr_v1_relay_proto_rawDescGZIP(), []int{10}
+	return file_thawr_v1_relay_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RelayRefused) GetRequestId() uint64 {
@@ -841,7 +906,7 @@ type RelayVisibility struct {
 
 func (x *RelayVisibility) Reset() {
 	*x = RelayVisibility{}
-	mi := &file_thawr_v1_relay_proto_msgTypes[11]
+	mi := &file_thawr_v1_relay_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -853,7 +918,7 @@ func (x *RelayVisibility) String() string {
 func (*RelayVisibility) ProtoMessage() {}
 
 func (x *RelayVisibility) ProtoReflect() protoreflect.Message {
-	mi := &file_thawr_v1_relay_proto_msgTypes[11]
+	mi := &file_thawr_v1_relay_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -866,7 +931,7 @@ func (x *RelayVisibility) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayVisibility.ProtoReflect.Descriptor instead.
 func (*RelayVisibility) Descriptor() ([]byte, []int) {
-	return file_thawr_v1_relay_proto_rawDescGZIP(), []int{11}
+	return file_thawr_v1_relay_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RelayVisibility) GetPeerKey() []byte {
@@ -901,7 +966,7 @@ type RelayRevoke struct {
 
 func (x *RelayRevoke) Reset() {
 	*x = RelayRevoke{}
-	mi := &file_thawr_v1_relay_proto_msgTypes[12]
+	mi := &file_thawr_v1_relay_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -913,7 +978,7 @@ func (x *RelayRevoke) String() string {
 func (*RelayRevoke) ProtoMessage() {}
 
 func (x *RelayRevoke) ProtoReflect() protoreflect.Message {
-	mi := &file_thawr_v1_relay_proto_msgTypes[12]
+	mi := &file_thawr_v1_relay_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -926,7 +991,7 @@ func (x *RelayRevoke) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayRevoke.ProtoReflect.Descriptor instead.
 func (*RelayRevoke) Descriptor() ([]byte, []int) {
-	return file_thawr_v1_relay_proto_rawDescGZIP(), []int{12}
+	return file_thawr_v1_relay_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RelayRevoke) GetPeerKey() []byte {
@@ -981,15 +1046,18 @@ const file_thawr_v1_relay_proto_rawDesc = "" +
 	"\bpeer_key\x18\x01 \x01(\fR\apeerKey\"1\n" +
 	"\vRelayAbsent\x12\x10\n" +
 	"\x03src\x18\x01 \x01(\fR\x03src\x12\x10\n" +
-	"\x03dst\x18\x02 \x01(\fR\x03dst\"\xf6\x01\n" +
+	"\x03dst\x18\x02 \x01(\fR\x03dst\"\xad\x02\n" +
 	"\x0eRelayDirective\x125\n" +
 	"\badmitted\x18\x01 \x01(\v2\x17.thawr.v1.RelayAdmittedH\x00R\badmitted\x122\n" +
 	"\arefused\x18\x02 \x01(\v2\x16.thawr.v1.RelayRefusedH\x00R\arefused\x12;\n" +
 	"\n" +
 	"visibility\x18\x03 \x01(\v2\x19.thawr.v1.RelayVisibilityH\x00R\n" +
 	"visibility\x12/\n" +
-	"\x06revoke\x18\x04 \x01(\v2\x15.thawr.v1.RelayRevokeH\x00R\x06revokeB\v\n" +
-	"\tdirective\"\xbd\x01\n" +
+	"\x06revoke\x18\x04 \x01(\v2\x15.thawr.v1.RelayRevokeH\x00R\x06revoke\x125\n" +
+	"\battached\x18\x05 \x01(\v2\x17.thawr.v1.RelayAttachedH\x00R\battachedB\v\n" +
+	"\tdirective\"6\n" +
+	"\rRelayAttached\x12%\n" +
+	"\x0eserver_version\x18\x01 \x01(\tR\rserverVersion\"\xbd\x01\n" +
 	"\rRelayAdmitted\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x12\x19\n" +
@@ -1026,7 +1094,7 @@ func file_thawr_v1_relay_proto_rawDescGZIP() []byte {
 	return file_thawr_v1_relay_proto_rawDescData
 }
 
-var file_thawr_v1_relay_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_thawr_v1_relay_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_thawr_v1_relay_proto_goTypes = []any{
 	(*RegisterRelayRequest)(nil),  // 0: thawr.v1.RegisterRelayRequest
 	(*RegisterRelayResponse)(nil), // 1: thawr.v1.RegisterRelayResponse
@@ -1037,10 +1105,11 @@ var file_thawr_v1_relay_proto_goTypes = []any{
 	(*RelayClosed)(nil),           // 6: thawr.v1.RelayClosed
 	(*RelayAbsent)(nil),           // 7: thawr.v1.RelayAbsent
 	(*RelayDirective)(nil),        // 8: thawr.v1.RelayDirective
-	(*RelayAdmitted)(nil),         // 9: thawr.v1.RelayAdmitted
-	(*RelayRefused)(nil),          // 10: thawr.v1.RelayRefused
-	(*RelayVisibility)(nil),       // 11: thawr.v1.RelayVisibility
-	(*RelayRevoke)(nil),           // 12: thawr.v1.RelayRevoke
+	(*RelayAttached)(nil),         // 9: thawr.v1.RelayAttached
+	(*RelayAdmitted)(nil),         // 10: thawr.v1.RelayAdmitted
+	(*RelayRefused)(nil),          // 11: thawr.v1.RelayRefused
+	(*RelayVisibility)(nil),       // 12: thawr.v1.RelayVisibility
+	(*RelayRevoke)(nil),           // 13: thawr.v1.RelayRevoke
 }
 var file_thawr_v1_relay_proto_depIdxs = []int32{
 	3,  // 0: thawr.v1.RelayEvent.hello:type_name -> thawr.v1.RelayHello
@@ -1048,19 +1117,20 @@ var file_thawr_v1_relay_proto_depIdxs = []int32{
 	5,  // 2: thawr.v1.RelayEvent.admit:type_name -> thawr.v1.RelayAdmit
 	6,  // 3: thawr.v1.RelayEvent.closed:type_name -> thawr.v1.RelayClosed
 	7,  // 4: thawr.v1.RelayEvent.absent:type_name -> thawr.v1.RelayAbsent
-	9,  // 5: thawr.v1.RelayDirective.admitted:type_name -> thawr.v1.RelayAdmitted
-	10, // 6: thawr.v1.RelayDirective.refused:type_name -> thawr.v1.RelayRefused
-	11, // 7: thawr.v1.RelayDirective.visibility:type_name -> thawr.v1.RelayVisibility
-	12, // 8: thawr.v1.RelayDirective.revoke:type_name -> thawr.v1.RelayRevoke
-	0,  // 9: thawr.v1.RelayControl.Register:input_type -> thawr.v1.RegisterRelayRequest
-	2,  // 10: thawr.v1.RelayControl.Attach:input_type -> thawr.v1.RelayEvent
-	1,  // 11: thawr.v1.RelayControl.Register:output_type -> thawr.v1.RegisterRelayResponse
-	8,  // 12: thawr.v1.RelayControl.Attach:output_type -> thawr.v1.RelayDirective
-	11, // [11:13] is the sub-list for method output_type
-	9,  // [9:11] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	10, // 5: thawr.v1.RelayDirective.admitted:type_name -> thawr.v1.RelayAdmitted
+	11, // 6: thawr.v1.RelayDirective.refused:type_name -> thawr.v1.RelayRefused
+	12, // 7: thawr.v1.RelayDirective.visibility:type_name -> thawr.v1.RelayVisibility
+	13, // 8: thawr.v1.RelayDirective.revoke:type_name -> thawr.v1.RelayRevoke
+	9,  // 9: thawr.v1.RelayDirective.attached:type_name -> thawr.v1.RelayAttached
+	0,  // 10: thawr.v1.RelayControl.Register:input_type -> thawr.v1.RegisterRelayRequest
+	2,  // 11: thawr.v1.RelayControl.Attach:input_type -> thawr.v1.RelayEvent
+	1,  // 12: thawr.v1.RelayControl.Register:output_type -> thawr.v1.RegisterRelayResponse
+	8,  // 13: thawr.v1.RelayControl.Attach:output_type -> thawr.v1.RelayDirective
+	12, // [12:14] is the sub-list for method output_type
+	10, // [10:12] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_thawr_v1_relay_proto_init() }
@@ -1080,6 +1150,7 @@ func file_thawr_v1_relay_proto_init() {
 		(*RelayDirective_Refused)(nil),
 		(*RelayDirective_Visibility)(nil),
 		(*RelayDirective_Revoke)(nil),
+		(*RelayDirective_Attached)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1087,7 +1158,7 @@ func file_thawr_v1_relay_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_thawr_v1_relay_proto_rawDesc), len(file_thawr_v1_relay_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

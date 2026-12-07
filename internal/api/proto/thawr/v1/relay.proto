@@ -13,8 +13,9 @@ service RelayControl {
   // secret; the secret is never shown again.
   rpc Register(RegisterRelayRequest) returns (RegisterRelayResponse);
   // Attach is the relay's one long-lived stream. The first event must
-  // be hello. While it is open and heartbeats arrive, the relay is
-  // online and listed in netmaps.
+  // be hello, which the server answers with attached. While the stream
+  // is open and heartbeats arrive, the relay is online and listed in
+  // netmaps.
   rpc Attach(stream RelayEvent) returns (stream RelayDirective);
 }
 
@@ -93,7 +94,17 @@ message RelayDirective {
     RelayRefused refused = 2;
     RelayVisibility visibility = 3;
     RelayRevoke revoke = 4;
+    RelayAttached attached = 5;
   }
+}
+
+// RelayAttached answers hello, once: the server took the stream and the
+// relay is online. Until it arrives the relay cannot know whether its
+// secret still opens anything. The server knows no session from before
+// this stream, so the relay ends those it kept and their devices come
+// back with their tickets.
+message RelayAttached {
+  string server_version = 1;
 }
 
 // RelayAdmitted answers an admit: the ticket's device and the keys it

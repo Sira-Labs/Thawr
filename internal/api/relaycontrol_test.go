@@ -129,6 +129,14 @@ func (e *relayCtlEnv) attach(secret string) (relayStream, context.CancelFunc) {
 		e.t.Fatal(err)
 	}
 	e.send(stream, &thawrv1.RelayEvent{Event: &thawrv1.RelayEvent_Hello{Hello: &thawrv1.RelayHello{Version: "0.2.0", PublicUrl: restRelayURL, TlsFingerprint: restRelayFP}}})
+	// The server's answer to hello comes before anything else.
+	d, err := e.recv(stream)
+	if err != nil {
+		e.t.Fatalf("attach: %v", err)
+	}
+	if d.GetAttached().GetServerVersion() != "9.9.9" {
+		e.t.Fatalf("the first directive is %v, want attached with the server's version", d)
+	}
 	return stream, cancel
 }
 

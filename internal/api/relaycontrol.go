@@ -123,6 +123,11 @@ func (s *relayControlServer) Attach(stream grpc.BidiStreamingServer[thawrv1.Rela
 
 	wake, unsubscribe := s.deps.Sync.Subscribe("relay:" + relay.ID)
 	defer unsubscribe()
+	// The relay waits for this before it admits anybody: a stream that
+	// opened is not yet a secret that was accepted.
+	if err := stream.Send(&thawrv1.RelayDirective{Directive: &thawrv1.RelayDirective_Attached{Attached: &thawrv1.RelayAttached{ServerVersion: s.deps.Version}}}); err != nil {
+		return err
+	}
 	events := make(chan *thawrv1.RelayEvent)
 	recvErr := make(chan error, 1)
 	go func() {
