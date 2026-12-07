@@ -169,12 +169,15 @@ func TestClientStateFileModes(t *testing.T) {
 
 func TestServerAddr(t *testing.T) {
 	good := map[string]string{
-		"vpn.example.com":           "vpn.example.com:443",
-		"vpn.example.com:8443":      "vpn.example.com:8443",
-		"https://vpn.example.com":   "vpn.example.com:443",
-		"https://vpn.example.com/":  "vpn.example.com:443",
-		"https://10.0.0.1:8443":     "10.0.0.1:8443",
-		" https://vpn.example.com ": "vpn.example.com:443",
+		"vpn.example.com":            "vpn.example.com:443",
+		"vpn.example.com:8443":       "vpn.example.com:8443",
+		"https://vpn.example.com":    "vpn.example.com:443",
+		"https://vpn.example.com/":   "vpn.example.com:443",
+		"https://10.0.0.1:8443":      "10.0.0.1:8443",
+		" https://vpn.example.com ":  "vpn.example.com:443",
+		"https://[2001:db8::1]":      "[2001:db8::1]:443",
+		"[2001:db8::1]":              "[2001:db8::1]:443",
+		"https://[2001:db8::1]:8443": "[2001:db8::1]:8443",
 	}
 	for in, want := range good {
 		if got, err := ServerAddr(in); err != nil || got != want {

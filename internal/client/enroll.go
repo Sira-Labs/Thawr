@@ -196,7 +196,9 @@ func ServerAddr(server string) (string, error) {
 	}
 	host, port, err := net.SplitHostPort(s)
 	if err != nil {
-		host, port = s, DefaultPort
+		// No port. An IPv6 literal still has its brackets, which
+		// JoinHostPort adds again.
+		host, port = strings.TrimSuffix(strings.TrimPrefix(s, "["), "]"), DefaultPort
 	}
 	if host == "" {
 		return "", fmt.Errorf("client: server %q has no host", server)
