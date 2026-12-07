@@ -464,7 +464,7 @@ func TestAttachVisibilityOnGeneration(t *testing.T) {
 
 	// A closed session gets no more updates: the next directive is the
 	// answer to the admission that follows, not a visibility push.
-	env.send(stream, &thawrv1.RelayEvent{Event: &thawrv1.RelayEvent_Closed{Closed: &thawrv1.RelayClosed{PeerKey: aliceKey[:]}}})
+	env.send(stream, &thawrv1.RelayEvent{Event: &thawrv1.RelayEvent_Closed{Closed: &thawrv1.RelayClosed{PeerKey: aliceKey[:], RequestId: 1}}})
 	// Events are handled in order, so the refusal of a bad ticket sent
 	// after it shows the close was processed before dave appears.
 	env.send(stream, admitEvent(99, nil))
@@ -476,6 +476,45 @@ func TestAttachVisibilityOnGeneration(t *testing.T) {
 	d, err = env.recv(stream)
 	if err != nil || d.GetAdmitted().GetRequestId() != 2 {
 		t.Fatalf("after alice's session closed: %+v %v", d, err)
+	}
+}
+
+// TestAttachLateClosed: a device that left the relay and came back is
+// admitted again before the report of its leaving arrives. The report
+// covers the earlier admission only, so the new session keeps getting
+// updates.
+func TestAttachLateClosed(t *testing.T) {
+	env := newRelayCtlEnv(t)
+	reg := env.register("riyadh-1")
+	stream, _ := env.attach(reg.GetRelaySecret())
+	env.waitOnline(1)
+	aliceID, aliceKey := env.peer("markus", "alice")
+	for _, id := range []uint64{1, 2} {
+		env.send(stream, admitEvent(id, env.ticket(aliceID)))
+		if d, err := env.recv(stream); err != nil || d.GetAdmitted().GetRequestId() != id {
+			t.Fatalf("admission %d: %+v %v", id, d, err)
+		}
+	}
+	env.send(stream, &thawrv1.RelayEvent{Event: &thawrv1.RelayEvent_Closed{Closed: &thawrv1.RelayClosed{PeerKey: aliceKey[:], RequestId: 1}}})
+	env.send(stream, admitEvent(99, nil))
+	if d, err := env.recv(stream); err != nil || d.GetRefused().GetRequestId() != 99 {
+		t.Fatalf("marker admission: %+v %v", d, err)
+	}
+	_, bobKey := env.peer("markus", "bob")
+	d, err := env.recv(stream)
+	if vis := d.GetVisibility(); err != nil || vis == nil || !bytes.Equal(vis.GetPeerKey(), aliceKey[:]) || len(vis.GetVisibleKeys()) != 1 || !bytes.Equal(vis.GetVisibleKeys()[0], bobKey[:]) {
+		t.Fatalf("the session admitted after the reported one got no update: %+v %v", d, err)
+	}
+	// The report that covers it ends it.
+	env.send(stream, &thawrv1.RelayEvent{Event: &thawrv1.RelayEvent_Closed{Closed: &thawrv1.RelayClosed{PeerKey: aliceKey[:], RequestId: 2}}})
+	env.send(stream, admitEvent(100, nil))
+	if d, err := env.recv(stream); err != nil || d.GetRefused().GetRequestId() != 100 {
+		t.Fatalf("second marker: %+v %v", d, err)
+	}
+	daveID, _ := env.peer("markus", "dave")
+	env.send(stream, admitEvent(3, env.ticket(daveID)))
+	if d, err := env.recv(stream); err != nil || d.GetAdmitted().GetRequestId() != 3 {
+		t.Fatalf("after the covering report alice still gets updates: %+v %v", d, err)
 	}
 }
 

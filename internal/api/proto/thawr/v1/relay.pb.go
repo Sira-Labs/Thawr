@@ -487,11 +487,15 @@ func (x *RelayAdmit) GetTicket() []byte {
 	return nil
 }
 
-// RelayClosed reports that a device's session ended.
+// RelayClosed reports that a device's last session ended.
 type RelayClosed struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// peer_key is the device's WireGuard public key, 32 bytes.
-	PeerKey       []byte `protobuf:"bytes,1,opt,name=peer_key,json=peerKey,proto3" json:"peer_key,omitempty"`
+	PeerKey []byte `protobuf:"bytes,1,opt,name=peer_key,json=peerKey,proto3" json:"peer_key,omitempty"`
+	// request_id is the last admission the report covers. The server
+	// keeps a session it admitted with a later request: that device came
+	// back before this report arrived.
+	RequestId     uint64 `protobuf:"varint,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -531,6 +535,13 @@ func (x *RelayClosed) GetPeerKey() []byte {
 		return x.PeerKey
 	}
 	return nil
+}
+
+func (x *RelayClosed) GetRequestId() uint64 {
+	if x != nil {
+		return x.RequestId
+	}
+	return 0
 }
 
 // RelayAbsent reports that src sent to dst, a peer it may reach, while
@@ -1041,9 +1052,11 @@ const file_thawr_v1_relay_proto_rawDesc = "" +
 	"RelayAdmit\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x12\x16\n" +
-	"\x06ticket\x18\x02 \x01(\fR\x06ticket\"(\n" +
+	"\x06ticket\x18\x02 \x01(\fR\x06ticket\"G\n" +
 	"\vRelayClosed\x12\x19\n" +
-	"\bpeer_key\x18\x01 \x01(\fR\apeerKey\"1\n" +
+	"\bpeer_key\x18\x01 \x01(\fR\apeerKey\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\x04R\trequestId\"1\n" +
 	"\vRelayAbsent\x12\x10\n" +
 	"\x03src\x18\x01 \x01(\fR\x03src\x12\x10\n" +
 	"\x03dst\x18\x02 \x01(\fR\x03dst\"\xad\x02\n" +

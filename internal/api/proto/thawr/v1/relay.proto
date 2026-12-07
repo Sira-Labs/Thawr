@@ -74,10 +74,14 @@ message RelayAdmit {
   bytes ticket = 2;
 }
 
-// RelayClosed reports that a device's session ended.
+// RelayClosed reports that a device's last session ended.
 message RelayClosed {
   // peer_key is the device's WireGuard public key, 32 bytes.
   bytes peer_key = 1;
+  // request_id is the last admission the report covers. The server
+  // keeps a session it admitted with a later request: that device came
+  // back before this report arrived.
+  uint64 request_id = 2;
 }
 
 // RelayAbsent reports that src sent to dst, a peer it may reach, while

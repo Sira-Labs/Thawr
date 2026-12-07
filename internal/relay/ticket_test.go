@@ -113,7 +113,7 @@ func newRelayNode(t *testing.T, timeout time.Duration) *relayNode {
 	vis := NewRemoteVisibility()
 	srv := NewServer(vis, ServerOptions{Logger: log})
 	n := &relayNode{t: t, srv: srv, vis: vis, control: &fakeServer{tickets: map[string]Admission{}}, logs: logs, closed: make(chan Key, 16)}
-	n.handler = NewTicketHandler(srv, vis, n.control, TicketHandlerOptions{Timeout: timeout, Logger: log, Closed: func(k Key) { n.closed <- k }})
+	n.handler = NewTicketHandler(srv, vis, n.control, TicketHandlerOptions{Timeout: timeout, Logger: log, Closed: func(k Key, _ uint64) { n.closed <- k }})
 	n.control.handler = n.handler
 	mux := http.NewServeMux()
 	mux.Handle("/relay", n.handler)
@@ -654,5 +654,36 @@ func TestTicketRevokeAll(t *testing.T) {
 	n.join(alice, aliceTicket)
 	if !n.vis.Known(alice) {
 		t.Error("a device admitted after RevokeAll has no visibility set")
+	}
+}
+
+// TestTicketClosedNamesLastAdmission: the report that a device left
+// names the last of the server's answers it covers, and a new stay
+// starts counting again.
+func TestTicketClosedNamesLastAdmission(t *testing.T) {
+	srv := NewServer(NewRemoteVisibility(), ServerOptions{})
+	defer srv.Close()
+	type report struct {
+		key  Key
+		last uint64
+	}
+	reports := make(chan report, 4)
+	h := NewTicketHandler(srv, NewRemoteVisibility(), nil, TicketHandlerOptions{Closed: func(k Key, last uint64) { reports <- report{k, last} }})
+	alice := newKey(t)
+	g7 := h.Grant(Admission{Key: alice, Seq: 7})
+	g9 := h.Grant(Admission{Key: alice, Seq: 9})
+	h.Release(g9)
+	select {
+	case r := <-reports:
+		t.Fatalf("reported %+v while a session stands", r)
+	default:
+	}
+	h.Release(g7)
+	if r := <-reports; r.key != alice || r.last != 9 {
+		t.Errorf("report %+v, want the highest answer of the stay", r)
+	}
+	h.Release(h.Grant(Admission{Key: alice, Seq: 12}))
+	if r := <-reports; r.last != 12 {
+		t.Errorf("report of the next stay: %+v", r)
 	}
 }

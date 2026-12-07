@@ -794,7 +794,7 @@ func validateRelayEndpoint(raw, fingerprint string) error {
 	if err != nil {
 		return fmt.Errorf("%w: relay url %q: %s", ErrValidation, raw, err.Error())
 	}
-	if u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+	if u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
 		return fmt.Errorf("%w: relay url %q must be https://host:port", ErrValidation, raw)
 	}
 	if port, err := strconv.Atoi(u.Port()); err != nil || port < 1 || port > 65535 {

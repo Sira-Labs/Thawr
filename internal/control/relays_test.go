@@ -164,6 +164,7 @@ func TestRelayRegisterValidation(t *testing.T) {
 		{"port out of range", "", RelayRegistration{Name: "a", URL: "https://r.example.com:70000", Fingerprint: testRelayFP}, ErrValidation},
 		{"path", "", RelayRegistration{Name: "a", URL: "https://r.example.com:443/relay", Fingerprint: testRelayFP}, ErrValidation},
 		{"query", "", RelayRegistration{Name: "a", URL: "https://r.example.com:443?x=1", Fingerprint: testRelayFP}, ErrValidation},
+		{"empty query", "", RelayRegistration{Name: "a", URL: "https://r.example.com:443?", Fingerprint: testRelayFP}, ErrValidation},
 		{"userinfo", "", RelayRegistration{Name: "a", URL: "https://u:p@r.example.com:443", Fingerprint: testRelayFP}, ErrValidation},
 		{"no host", "", RelayRegistration{Name: "a", URL: "https://:443", Fingerprint: testRelayFP}, ErrValidation},
 		{"short fingerprint", "", RelayRegistration{Name: "a", URL: testRelayURL, Fingerprint: "sha256:abcd"}, ErrValidation},
