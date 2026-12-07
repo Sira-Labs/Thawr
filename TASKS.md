@@ -910,12 +910,14 @@ tree that followed. One commit each, highest severity first.
       relay metrics, the "Relays" table in the admin UI), and with it
       S8-2: the server's side of relay nodes is complete. S8-3 does
       not fit one run either: S8-3a is done (2026-12-05: ticket
-      admission and server-fed visibility in `internal/relay`). Open:
-      S8-3b (`internal/relaynode`: register, the `Attach` stream with
-      heartbeats and directives, reconnect and the server grace
-      period, the state directory), S8-3c (`thawr relay up | status |
-      install`, the netns test with one relay, the threat model rows).
-      Then S8-4 client.
+      admission and server-fed visibility in `internal/relay`). S8-3b
+      is done (2026-12-07: `internal/relaynode` with registration, the
+      state directory, the `Attach` stream with heartbeats and
+      directives, reconnect, the server grace period, and the node's
+      listener). Open: S8-3c (`thawr relay up | status | install`
+      on top of `relaynode.Register` and `relaynode.Node`, the local
+      socket for `relay status`, the netns test with one relay, the
+      threat model rows). Then S8-4 client.
       - S8-2a: nothing calls `control.Relays` yet, so no behaviour
         changes; migration 0008 adds three empty tables.
       - S8-2a: the server keeps issued tickets in memory so a device
@@ -1013,6 +1015,31 @@ tree that followed. One commit each, highest severity first.
       - S8-3a: the grace period after losing the server
         (`TestServerGrace` in the spec's list) comes with S8-3b, where
         the stream that can be lost exists.
+      - S8-3b: the server answers `hello` with a new `attached`
+        directive. Without it a relay could not tell an accepted
+        secret from a stream that merely opened, and would have
+        ended the sessions it kept for a server that then refused it.
+        No relay node was ever released without it.
+      - S8-3b: a server that returns knows none of the sessions the
+        relay kept, so the relay ends them when `attached` arrives
+        and the devices come back with their tickets: one reconnect
+        instead of sessions nobody updates or revokes. Re-admitting
+        them in place would mean keeping tickets on the relay.
+      - S8-3b: the grace period only starts for a stream the server
+        took; `--server-grace 0` is the zero value of the option, so
+        the command, not the package, supplies the 5 min default.
+      - S8-3b: the relay finds a silently dead server by HTTP/2
+        pings (20 s, 10 s to answer). The server needs no setting for
+        them, since gRPC is served by net/http there.
+      - S8-3b: the relay secret has its own file (`relay.secret`),
+        as the spec lists it, and is never in `relay.json`. The node
+        writes its files without the client's rename retry on
+        Windows: it writes them at registration, not while running.
+      - S8-3b: `Forget` keeps the TLS key, so a relay registered
+        again keeps its fingerprint.
+      - S8-3b: the node test runs a real control plane (the gRPC
+        service behind TLS) instead of a fake one, so registration,
+        tickets and admission are those of the server.
       - S8-2b5: only online relay nodes have metric samples. An offline
         node's last heartbeat would read as current, and a series that
         ends is how a scrape says a source is gone.

@@ -100,6 +100,9 @@ On `Attach` the relay sends, as `RelayEvent`:
 
 The server sends, as `RelayDirective`:
 
+- `attached(server_version)` once, in answer to `hello`. Until it
+  arrives the relay admits nobody: a stream that opened is not yet a
+  secret that was accepted.
 - `admitted(request_id, peer_key, visible_keys, generation)` or
   `refused(request_id)`.
 - `visibility(peer_key, visible_keys, generation)` for every admitted
@@ -120,7 +123,12 @@ When the relay loses the server: it keeps the sessions it has, with the
 visibility it last received, for `--server-grace` (default 5 min,
 0 closes them at once) and admits nobody new, since it cannot check a
 ticket. After the grace period it closes every session. It reconnects
-with the backoff of spec 005.
+with the backoff of spec 005. The server begins a new stream knowing no
+session, so when `attached` arrives the relay closes the sessions it
+kept and their devices return with their tickets: a session the server
+does not know would never be updated or revoked. The relay finds a
+server that vanished without a word by HTTP/2 pings (every 20 s, 10 s
+to answer).
 
 ## Device to relay: tickets, never the node secret
 
@@ -304,8 +312,11 @@ existing row gets weaker.
   `TestAttachVisibilityOnGeneration`, `TestAttachRevokeOnDelete`,
   `TestRESTRelays` (roles).
 - `internal/relay`: `TestTicketAuth` (401 cases), `TestRemoteVisibility`,
-  `TestServerGrace` (injected clock), `TestClientPerHomeConnections`,
-  `TestClientFallsBackToServer`, `TestHomeChoiceHysteresis`.
+  `TestClientPerHomeConnections`, `TestClientFallsBackToServer`,
+  `TestHomeChoiceHysteresis`.
+- `internal/relaynode`: `TestRegister`, `TestStateDir` (modes),
+  `TestServerGrace` (injected clock), `TestLinkDirectivesInOrder`,
+  `TestNodeWithServer` (a real control plane).
 - `internal/client`: `TestStatusNamesRelay`, golden files for
   `status --json`.
 - Integration (netns): `TestStandaloneRelaySymmetricNATs`,

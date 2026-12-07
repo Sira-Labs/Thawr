@@ -75,6 +75,15 @@ when one exists, and GitHub's generated notes otherwise.
   server to check it, and forwards between the keys the server named
   for that device. Without the server's answer nobody is let in.
   `thawr relay` itself follows.
+- Relay nodes, the node itself (spec 016, not yet reachable from a
+  command): `internal/relaynode` registers a relay with a one-time
+  relay token over the pinned connection, keeps its secret and the
+  TLS key of its own listener in a state directory (0700, files
+  0600), and holds the control stream to the server with heartbeats
+  and reconnects. When the server is lost the node admits nobody,
+  keeps its sessions for the grace period (5 min by default) and
+  then closes them. The server now answers a relay's `hello` with
+  `attached`.
 
 - Admin UI: a "Relays" table under the peers table lists the
   registered relay nodes with URL, online or offline since, sessions,
