@@ -115,9 +115,11 @@ The server sends, as `RelayDirective`:
 
 The relay answers the visibility check of spec 005 from the sets it was
 sent, never by asking per frame. A directive it cannot read in full is
-not applied in part: an unreadable `admitted` lets nobody in (`503`),
-a `visibility` whose list cannot be read ends that device's sessions,
-and one that names no readable device is dropped. An `absent` event feeds the server's
+not applied in part: an unreadable `admitted` lets nobody in (`503`).
+An `admitted` or a `visibility` that names a readable device but a
+list that cannot be read also ends the sessions that device has, and
+it returns with its ticket; a directive that names no readable device
+is dropped. An `absent` event feeds the server's
 existing reach request (spec 004), so the destination joins that relay
 the same way it joins the server's relay today.
 
