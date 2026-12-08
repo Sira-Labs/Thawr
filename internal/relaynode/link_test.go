@@ -342,6 +342,26 @@ func TestLinkAdmit(t *testing.T) {
 	if e.vis.Known(carol) {
 		t.Error("an answer with an unreadable key was applied in part")
 	}
+	// The same for a device that is already here: the answer would have
+	// replaced what it may reach, so the session it has ends with it.
+	dave := testKey(t)
+	q4, ans := e.ask(ctx, s)
+	s.directives <- admittedDirective(q4.GetRequestId(), dave, bob)
+	if o := e.outcome(ans); o.err != nil || !e.vis.Known(dave) {
+		t.Fatalf("dave admitted: %+v", o)
+	}
+	q5, ans := e.ask(ctx, s)
+	s.directives <- &thawrv1.RelayDirective{Directive: &thawrv1.RelayDirective_Admitted{Admitted: &thawrv1.RelayAdmitted{
+		RequestId: q5.GetRequestId(), PeerKey: dave[:], VisibleKeys: [][]byte{[]byte("short")}}}}
+	if o := e.outcome(ans); !errors.Is(o.err, ErrServerAway) {
+		t.Errorf("unreadable answer for a device that is here: %+v", o)
+	}
+	if e.vis.Known(dave) {
+		t.Error("a session kept the set an unreadable answer was to replace")
+	}
+	if !e.vis.Known(alice) {
+		t.Error("an unreadable answer for one device ended another's session")
+	}
 
 	// The last session of a device ending is reported, an absent
 	// destination too.

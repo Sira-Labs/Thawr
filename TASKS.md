@@ -1035,8 +1035,9 @@ tree that followed. One commit each, highest severity first.
         A `visibility` whose device key reads but whose list does
         not ends that device's sessions, since neither the old nor
         the new set can be trusted; one whose device key itself
-        cannot be read names nobody and is dropped with a warning
-        (review of #77).
+        cannot be read names nobody and is dropped with a warning.
+        An `admitted` with an unreadable list for a device that is
+        already here ends its sessions the same way (review of #77).
       - S8-3b: a ticket question gets its id and its place in the
         stream in one step. The server reads a `closed` report as
         covering every earlier id, which only holds when ids arrive
