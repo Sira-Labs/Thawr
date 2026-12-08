@@ -36,8 +36,9 @@ type RelayControlClient interface {
 	// secret; the secret is never shown again.
 	Register(ctx context.Context, in *RegisterRelayRequest, opts ...grpc.CallOption) (*RegisterRelayResponse, error)
 	// Attach is the relay's one long-lived stream. The first event must
-	// be hello. While it is open and heartbeats arrive, the relay is
-	// online and listed in netmaps.
+	// be hello, which the server answers with attached. While the stream
+	// is open and heartbeats arrive, the relay is online and listed in
+	// netmaps.
 	Attach(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RelayEvent, RelayDirective], error)
 }
 
@@ -85,8 +86,9 @@ type RelayControlServer interface {
 	// secret; the secret is never shown again.
 	Register(context.Context, *RegisterRelayRequest) (*RegisterRelayResponse, error)
 	// Attach is the relay's one long-lived stream. The first event must
-	// be hello. While it is open and heartbeats arrive, the relay is
-	// online and listed in netmaps.
+	// be hello, which the server answers with attached. While the stream
+	// is open and heartbeats arrive, the relay is online and listed in
+	// netmaps.
 	Attach(grpc.BidiStreamingServer[RelayEvent, RelayDirective]) error
 	mustEmbedUnimplementedRelayControlServer()
 }

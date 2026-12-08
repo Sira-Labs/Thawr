@@ -602,6 +602,17 @@ func (r *Relays) Tickets(ctx context.Context, peerID string) ([]RelayTicketGrant
 		c, ok := r.tickets[key]
 		if !ok || !now.Before(c.issued.Add(r.ticketTTL/2)) {
 			c, err = r.issueTicketLocked(ctx, key, now)
+			if errors.Is(err, store.ErrNotFound) {
+				// The peer or the relay was deleted while this ran. A
+				// peer that is gone gets no tickets, and its caller hears
+				// that it is gone; a relay that is gone is left out.
+				if _, perr := r.store.Peers().GetByID(ctx, peerID); errors.Is(perr, store.ErrNotFound) {
+					return nil, fmt.Errorf("control: relay tickets for peer %s: %w", peerID, ErrNotFound)
+				} else if perr != nil {
+					return nil, fmt.Errorf("control: relay tickets for peer %s: %w", peerID, perr)
+				}
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -794,7 +805,7 @@ func validateRelayEndpoint(raw, fingerprint string) error {
 	if err != nil {
 		return fmt.Errorf("%w: relay url %q: %s", ErrValidation, raw, err.Error())
 	}
-	if u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+	if u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
 		return fmt.Errorf("%w: relay url %q must be https://host:port", ErrValidation, raw)
 	}
 	if port, err := strconv.Atoi(u.Port()); err != nil || port < 1 || port > 65535 {

@@ -910,12 +910,14 @@ tree that followed. One commit each, highest severity first.
       relay metrics, the "Relays" table in the admin UI), and with it
       S8-2: the server's side of relay nodes is complete. S8-3 does
       not fit one run either: S8-3a is done (2026-12-05: ticket
-      admission and server-fed visibility in `internal/relay`). Open:
-      S8-3b (`internal/relaynode`: register, the `Attach` stream with
-      heartbeats and directives, reconnect and the server grace
-      period, the state directory), S8-3c (`thawr relay up | status |
-      install`, the netns test with one relay, the threat model rows).
-      Then S8-4 client.
+      admission and server-fed visibility in `internal/relay`). S8-3b
+      is done (2026-12-07: `internal/relaynode` with registration, the
+      state directory, the `Attach` stream with heartbeats and
+      directives, reconnect, the server grace period, and the node's
+      listener). Open: S8-3c (`thawr relay up | status | install`
+      on top of `relaynode.Register` and `relaynode.Node`, the local
+      socket for `relay status`, the netns test with one relay, the
+      threat model rows). Then S8-4 client.
       - S8-2a: nothing calls `control.Relays` yet, so no behaviour
         changes; migration 0008 adds three empty tables.
       - S8-2a: the server keeps issued tickets in memory so a device
@@ -1013,6 +1015,64 @@ tree that followed. One commit each, highest severity first.
       - S8-3a: the grace period after losing the server
         (`TestServerGrace` in the spec's list) comes with S8-3b, where
         the stream that can be lost exists.
+      - S8-3b: the server answers `hello` with a new `attached`
+        directive. Without it a relay could not tell an accepted
+        secret from a stream that merely opened, and would have
+        ended the sessions it kept for a server that then refused it.
+        No relay node was ever released without it.
+      - S8-3b: a server that returns knows none of the sessions the
+        relay kept, so the relay ends them when `attached` arrives
+        and the devices come back with their tickets: one reconnect
+        instead of sessions nobody updates or revokes. Re-admitting
+        them in place would mean keeping tickets on the relay.
+      - S8-3b: `closed` now carries the id of the last admission it
+        covers, and the server keeps a session admitted after that.
+        A device that left and came back could otherwise be dropped
+        from the server's tracking by the late report of its leaving
+        and get no more updates or revocations (review of #77).
+      - S8-3b: a directive with a key that cannot be read is not
+        applied in part. An unreadable `admitted` is 503, not 401.
+        A `visibility` whose device key reads but whose list does
+        not ends that device's sessions, since neither the old nor
+        the new set can be trusted; one whose device key itself
+        cannot be read names nobody and is dropped with a warning.
+        An `admitted` with an unreadable list for a device that is
+        already here ends its sessions the same way (review of #77).
+      - S8-3b: a ticket question gets its id and its place in the
+        stream in one step. The server reads a `closed` report as
+        covering every earlier id, which only holds when ids arrive
+        in order (review of #77).
+      - S8-3b: a state directory that already exists with access for
+        others is narrowed to 0700 on every write and at start; the
+        node does not refuse to start over it (review of #77).
+      - S8-3b: an invalid public URL is never repeated in the error,
+        because a pasted URL can hold a password; a trailing `?` is
+        refused on both sides (review of #77).
+      - S8-3b: `client.ServerAddr` doubled the brackets of an IPv6
+        literal without a port; fixed there, since the relay node
+        uses the same helper (review of #77).
+      - S8-3b: a peer deleted while a relay's stream recomputed what
+        it may reach made the ticket insert fail on its foreign key,
+        and the stream ended with an internal error
+        (`TestAttachRevokeOnDelete` failed about one run in ten, seen
+        on macOS CI). The store now reports that as not found: a
+        peer that is gone is revoked, a relay that is gone is left
+        out of the tickets. The fault is from S8-2b3, found here.
+      - S8-3b: the grace period only starts for a stream the server
+        took; `--server-grace 0` is the zero value of the option, so
+        the command, not the package, supplies the 5 min default.
+      - S8-3b: the relay finds a silently dead server by HTTP/2
+        pings (20 s, 10 s to answer). The server needs no setting for
+        them, since gRPC is served by net/http there.
+      - S8-3b: the relay secret has its own file (`relay.secret`),
+        as the spec lists it, and is never in `relay.json`. Files
+        are replaced with the client's rename (`client.ReplaceFile`),
+        which waits out a scanner on Windows.
+      - S8-3b: `Forget` keeps the TLS key, so a relay registered
+        again keeps its fingerprint.
+      - S8-3b: the node test runs a real control plane (the gRPC
+        service behind TLS) instead of a fake one, so registration,
+        tickets and admission are those of the server.
       - S8-2b5: only online relay nodes have metric samples. An offline
         node's last heartbeat would read as current, and a series that
         ends is how a scrape says a source is gone.

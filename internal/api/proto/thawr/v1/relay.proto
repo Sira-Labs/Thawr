@@ -13,8 +13,9 @@ service RelayControl {
   // secret; the secret is never shown again.
   rpc Register(RegisterRelayRequest) returns (RegisterRelayResponse);
   // Attach is the relay's one long-lived stream. The first event must
-  // be hello. While it is open and heartbeats arrive, the relay is
-  // online and listed in netmaps.
+  // be hello, which the server answers with attached. While the stream
+  // is open and heartbeats arrive, the relay is online and listed in
+  // netmaps.
   rpc Attach(stream RelayEvent) returns (stream RelayDirective);
 }
 
@@ -73,10 +74,14 @@ message RelayAdmit {
   bytes ticket = 2;
 }
 
-// RelayClosed reports that a device's session ended.
+// RelayClosed reports that a device's last session ended.
 message RelayClosed {
   // peer_key is the device's WireGuard public key, 32 bytes.
   bytes peer_key = 1;
+  // request_id is the last admission the report covers. The server
+  // keeps a session it admitted with a later request: that device came
+  // back before this report arrived.
+  uint64 request_id = 2;
 }
 
 // RelayAbsent reports that src sent to dst, a peer it may reach, while
@@ -93,7 +98,17 @@ message RelayDirective {
     RelayRefused refused = 2;
     RelayVisibility visibility = 3;
     RelayRevoke revoke = 4;
+    RelayAttached attached = 5;
   }
+}
+
+// RelayAttached answers hello, once: the server took the stream and the
+// relay is online. Until it arrives the relay cannot know whether its
+// secret still opens anything. The server knows no session from before
+// this stream, so the relay ends those it kept and their devices come
+// back with their tickets.
+message RelayAttached {
+  string server_version = 1;
 }
 
 // RelayAdmitted answers an admit: the ticket's device and the keys it

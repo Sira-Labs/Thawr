@@ -33,6 +33,11 @@ type Admission struct {
 	// MaxBytesPerSecond is the server's relay.max_bytes_per_second; 0
 	// is unlimited.
 	MaxBytesPerSecond int
+	// Seq numbers the server's answers in the order it gave them; the
+	// request id of spec 016. The report that a device has left names
+	// the last answer it covers, so the server can tell it from one
+	// that was overtaken by a new admission.
+	Seq uint64
 }
 
 // Grant is an Admission the TicketHandler has recorded: the right to
@@ -69,9 +74,11 @@ type TicketHandlerOptions struct {
 	// Timeout bounds the wait for the server's answer (AdmitTimeout).
 	Timeout time.Duration
 	// Closed is told when an admitted device's last session here has
-	// ended, so the server stops sending updates for it. Nil does
-	// nothing.
-	Closed func(Key)
+	// ended, so the server stops sending updates for it. last is the
+	// highest Admission.Seq among the admissions that ended with it: an
+	// admission the server answered after that one is a new stay of the
+	// device, which this report does not end. Nil does nothing.
+	Closed func(key Key, last uint64)
 	Logger *slog.Logger
 }
 
@@ -101,6 +108,8 @@ type TicketHandler struct {
 type admittedKey struct {
 	rev  uint64
 	live int
+	// seq is the highest Admission.Seq granted in this stretch.
+	seq uint64
 }
 
 // SetAdmitter supplies the Admitter after construction, for one that
@@ -229,6 +238,7 @@ func (h *TicketHandler) Grant(adm Admission) Grant {
 		h.admitted[adm.Key] = e
 	}
 	e.live++
+	e.seq = max(e.seq, adm.Seq)
 	h.vis.Set(adm.Key, adm.Visible)
 	g := Grant{key: adm.Key, rev: e.rev}
 	h.mu.Unlock()
@@ -257,14 +267,14 @@ func (h *TicketHandler) Release(g Grant) {
 		return
 	}
 	e.live--
-	last := e.live <= 0
+	last, seq := e.live <= 0, e.seq
 	if last {
 		delete(h.admitted, g.key)
 		h.vis.Drop(g.key)
 	}
 	h.mu.Unlock()
 	if last && h.opts.Closed != nil {
-		h.opts.Closed(g.key)
+		h.opts.Closed(g.key, seq)
 	}
 }
 
@@ -293,6 +303,18 @@ func (h *TicketHandler) Revoke(key Key) {
 	h.vis.Drop(key)
 	h.mu.Unlock()
 	h.srv.Prune(func(k Key) bool { return k != key })
+}
+
+// RevokeAll ends every session and forgets every grant: the relay node
+// has been without the server for longer than it vouches for what it
+// last heard, or the server is back and knows none of the sessions from
+// before. Devices return with their tickets.
+func (h *TicketHandler) RevokeAll() {
+	h.mu.Lock()
+	h.admitted = map[Key]*admittedKey{}
+	h.vis.Clear()
+	h.mu.Unlock()
+	h.srv.Prune(func(Key) bool { return false })
 }
 
 // headerHasToken reports whether a comma-separated header lists token.

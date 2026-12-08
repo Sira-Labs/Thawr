@@ -94,12 +94,18 @@ On `Attach` the relay sends, as `RelayEvent`:
   usable again without re-enrolling.
 - `heartbeat` every 10 s with sessions, frames, bytes and drops.
 - `admit(request_id, ticket)` when a device presents a ticket.
-- `closed(peer_key)` when a session ends.
+- `closed(peer_key, request_id)` when a device's last session ends,
+  with the id of the last admission that session rested on. The server
+  keeps a session it admitted with a later request: the device came
+  back before the report arrived.
 - `absent(src, dst)` when a device sends to a visible peer that has no
   session here (rate limited as in spec 005).
 
 The server sends, as `RelayDirective`:
 
+- `attached(server_version)` once, in answer to `hello`. Until it
+  arrives the relay admits nobody: a stream that opened is not yet a
+  secret that was accepted.
 - `admitted(request_id, peer_key, visible_keys, generation)` or
   `refused(request_id)`.
 - `visibility(peer_key, visible_keys, generation)` for every admitted
@@ -108,7 +114,12 @@ The server sends, as `RelayDirective`:
   ticket withdrawn; the relay closes that session within 5 s.
 
 The relay answers the visibility check of spec 005 from the sets it was
-sent, never by asking per frame. An `absent` event feeds the server's
+sent, never by asking per frame. A directive it cannot read in full is
+not applied in part: an unreadable `admitted` lets nobody in (`503`).
+An `admitted` or a `visibility` that names a readable device but a
+list that cannot be read also ends the sessions that device has, and
+it returns with its ticket; a directive that names no readable device
+is dropped. An `absent` event feeds the server's
 existing reach request (spec 004), so the destination joins that relay
 the same way it joins the server's relay today.
 
@@ -120,7 +131,12 @@ When the relay loses the server: it keeps the sessions it has, with the
 visibility it last received, for `--server-grace` (default 5 min,
 0 closes them at once) and admits nobody new, since it cannot check a
 ticket. After the grace period it closes every session. It reconnects
-with the backoff of spec 005.
+with the backoff of spec 005. The server begins a new stream knowing no
+session, so when `attached` arrives the relay closes the sessions it
+kept and their devices return with their tickets: a session the server
+does not know would never be updated or revoked. The relay finds a
+server that vanished without a word by HTTP/2 pings (every 20 s, 10 s
+to answer).
 
 ## Device to relay: tickets, never the node secret
 
@@ -304,8 +320,11 @@ existing row gets weaker.
   `TestAttachVisibilityOnGeneration`, `TestAttachRevokeOnDelete`,
   `TestRESTRelays` (roles).
 - `internal/relay`: `TestTicketAuth` (401 cases), `TestRemoteVisibility`,
-  `TestServerGrace` (injected clock), `TestClientPerHomeConnections`,
-  `TestClientFallsBackToServer`, `TestHomeChoiceHysteresis`.
+  `TestClientPerHomeConnections`, `TestClientFallsBackToServer`,
+  `TestHomeChoiceHysteresis`.
+- `internal/relaynode`: `TestRegister`, `TestStateDir` (modes),
+  `TestServerGrace` (injected clock), `TestLinkDirectivesInOrder`,
+  `TestNodeWithServer` (a real control plane).
 - `internal/client`: `TestStatusNamesRelay`, golden files for
   `status --json`.
 - Integration (netns): `TestStandaloneRelaySymmetricNATs`,

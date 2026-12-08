@@ -186,6 +186,12 @@ func Forget(dir string) error {
 	return errors.Join(errs...)
 }
 
+// ReplaceFile renames tmp over path, waiting out the moment in which
+// Windows refuses to replace a file another process is reading. Other
+// packages that keep secrets in a state directory use it for the same
+// reason the client does.
+func ReplaceFile(tmp, path string) error { return replaceFile(tmp, path) }
+
 func writeSecret(dir, name string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("client: create %s: %w", dir, err)

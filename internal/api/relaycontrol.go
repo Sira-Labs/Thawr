@@ -76,6 +76,9 @@ type relaySession struct {
 	peerID  string
 	key     wg.Key
 	visible [][]byte
+	// request is the id of the admission that last put the device
+	// here; a closed report that covers only earlier ones is late.
+	request uint64
 }
 
 func (s *relayControlServer) Register(ctx context.Context, req *thawrv1.RegisterRelayRequest) (*thawrv1.RegisterRelayResponse, error) {
@@ -123,6 +126,11 @@ func (s *relayControlServer) Attach(stream grpc.BidiStreamingServer[thawrv1.Rela
 
 	wake, unsubscribe := s.deps.Sync.Subscribe("relay:" + relay.ID)
 	defer unsubscribe()
+	// The relay waits for this before it admits anybody: a stream that
+	// opened is not yet a secret that was accepted.
+	if err := stream.Send(&thawrv1.RelayDirective{Directive: &thawrv1.RelayDirective_Attached{Attached: &thawrv1.RelayAttached{ServerVersion: s.deps.Version}}}); err != nil {
+		return err
+	}
 	events := make(chan *thawrv1.RelayEvent)
 	recvErr := make(chan error, 1)
 	go func() {
@@ -183,8 +191,11 @@ func (s *relayControlServer) handleEvent(ctx context.Context, stream grpc.BidiSt
 	case *thawrv1.RelayEvent_Admit:
 		return s.admit(ctx, stream, relayID, e.Admit, sessions, log)
 	case *thawrv1.RelayEvent_Closed:
+		// A device that left and came back can be admitted again before
+		// the report of its leaving arrives; that session stays, or it
+		// would get no more updates and no revocation.
 		for id, sess := range sessions {
-			if bytes.Equal(sess.key[:], e.Closed.GetPeerKey()) {
+			if bytes.Equal(sess.key[:], e.Closed.GetPeerKey()) && sess.request <= e.Closed.GetRequestId() {
 				delete(sessions, id)
 			}
 		}
@@ -273,7 +284,7 @@ func (s *relayControlServer) admit(ctx context.Context, stream grpc.BidiStreamin
 			return err
 		}
 	}
-	sessions[p.ID] = &relaySession{peerID: p.ID, key: key, visible: visible}
+	sessions[p.ID] = &relaySession{peerID: p.ID, key: key, visible: visible, request: req.GetRequestId()}
 	return stream.Send(&thawrv1.RelayDirective{Directive: &thawrv1.RelayDirective_Admitted{Admitted: &thawrv1.RelayAdmitted{
 		RequestId: req.GetRequestId(), PeerKey: key[:], VisibleKeys: visible, Generation: gen,
 		MaxBytesPerSecond: uint64(max(s.deps.MaxBytesPerSecond, 0)),

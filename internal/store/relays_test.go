@@ -273,3 +273,19 @@ func TestMigration0008(t *testing.T) {
 		t.Errorf("ticket on the migrated schema: %v", err)
 	}
 }
+
+// TestRelayTicketNeedsPeerAndRelay: a ticket for a peer or a relay that
+// is not there, or no longer there, is ErrNotFound, so a caller racing
+// a deletion can tell it from a failing database.
+func TestRelayTicketNeedsPeerAndRelay(t *testing.T) {
+	s, ctx := relayFixture(t)
+	for name, tk := range map[string]RelayTicket{
+		"no such peer":  {TicketHash: "x", PeerID: "nobody", RelayID: "r1"},
+		"no such relay": {TicketHash: "y", PeerID: "p1", RelayID: "nowhere"},
+	} {
+		tk.CreatedAt, tk.ExpiresAt = now(), now().Add(time.Hour)
+		if err := s.RelayTickets().Put(ctx, tk); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

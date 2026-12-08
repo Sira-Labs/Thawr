@@ -113,7 +113,7 @@ func newRelayNode(t *testing.T, timeout time.Duration) *relayNode {
 	vis := NewRemoteVisibility()
 	srv := NewServer(vis, ServerOptions{Logger: log})
 	n := &relayNode{t: t, srv: srv, vis: vis, control: &fakeServer{tickets: map[string]Admission{}}, logs: logs, closed: make(chan Key, 16)}
-	n.handler = NewTicketHandler(srv, vis, n.control, TicketHandlerOptions{Timeout: timeout, Logger: log, Closed: func(k Key) { n.closed <- k }})
+	n.handler = NewTicketHandler(srv, vis, n.control, TicketHandlerOptions{Timeout: timeout, Logger: log, Closed: func(k Key, _ uint64) { n.closed <- k }})
 	n.control.handler = n.handler
 	mux := http.NewServeMux()
 	mux.Handle("/relay", n.handler)
@@ -619,5 +619,71 @@ func TestServeIfRefuses(t *testing.T) {
 	}
 	if _, err := client.Read(make([]byte, 1)); err == nil {
 		t.Error("the refused connection was left open")
+	}
+}
+
+// TestTicketRevokeAll: when the relay node stops vouching for what it
+// last heard, every session ends, nothing is reported for them, and a
+// device is back only with a new answer from the server.
+func TestTicketRevokeAll(t *testing.T) {
+	n := newRelayNode(t, time.Second)
+	alice, bob := newKey(t), newKey(t)
+	aliceTicket := n.control.issue(t, alice, bob)
+	a := n.join(alice, aliceTicket)
+	b := n.join(bob, n.control.issue(t, bob, alice))
+	held := n.handler.Grant(Admission{Key: alice, Visible: []Key{bob}})
+
+	n.handler.RevokeAll()
+	if !a.closed(3*time.Second) || !b.closed(3*time.Second) {
+		t.Fatal("a session outlived RevokeAll")
+	}
+	if n.vis.Known(alice) || n.vis.Known(bob) {
+		t.Error("a visibility set outlived RevokeAll")
+	}
+	if n.handler.Update(alice, []Key{bob}) {
+		t.Error("an update after RevokeAll was applied")
+	}
+	n.handler.Release(held)
+	waitFor(t, "sessions gone", func() bool { return !n.srv.Connected(alice) && !n.srv.Connected(bob) })
+	select {
+	case <-n.closed:
+		t.Error("the end of a session closed by RevokeAll was reported")
+	case <-time.After(150 * time.Millisecond):
+	}
+	// The same ticket opens a session again once the server says yes.
+	n.join(alice, aliceTicket)
+	if !n.vis.Known(alice) {
+		t.Error("a device admitted after RevokeAll has no visibility set")
+	}
+}
+
+// TestTicketClosedNamesLastAdmission: the report that a device left
+// names the last of the server's answers it covers, and a new stay
+// starts counting again.
+func TestTicketClosedNamesLastAdmission(t *testing.T) {
+	srv := NewServer(NewRemoteVisibility(), ServerOptions{})
+	defer srv.Close()
+	type report struct {
+		key  Key
+		last uint64
+	}
+	reports := make(chan report, 4)
+	h := NewTicketHandler(srv, NewRemoteVisibility(), nil, TicketHandlerOptions{Closed: func(k Key, last uint64) { reports <- report{k, last} }})
+	alice := newKey(t)
+	g7 := h.Grant(Admission{Key: alice, Seq: 7})
+	g9 := h.Grant(Admission{Key: alice, Seq: 9})
+	h.Release(g9)
+	select {
+	case r := <-reports:
+		t.Fatalf("reported %+v while a session stands", r)
+	default:
+	}
+	h.Release(g7)
+	if r := <-reports; r.key != alice || r.last != 9 {
+		t.Errorf("report %+v, want the highest answer of the stay", r)
+	}
+	h.Release(h.Grant(Admission{Key: alice, Seq: 12}))
+	if r := <-reports; r.last != 12 {
+		t.Errorf("report of the next stay: %+v", r)
 	}
 }

@@ -164,6 +164,7 @@ func TestRelayRegisterValidation(t *testing.T) {
 		{"port out of range", "", RelayRegistration{Name: "a", URL: "https://r.example.com:70000", Fingerprint: testRelayFP}, ErrValidation},
 		{"path", "", RelayRegistration{Name: "a", URL: "https://r.example.com:443/relay", Fingerprint: testRelayFP}, ErrValidation},
 		{"query", "", RelayRegistration{Name: "a", URL: "https://r.example.com:443?x=1", Fingerprint: testRelayFP}, ErrValidation},
+		{"empty query", "", RelayRegistration{Name: "a", URL: "https://r.example.com:443?", Fingerprint: testRelayFP}, ErrValidation},
 		{"userinfo", "", RelayRegistration{Name: "a", URL: "https://u:p@r.example.com:443", Fingerprint: testRelayFP}, ErrValidation},
 		{"no host", "", RelayRegistration{Name: "a", URL: "https://:443", Fingerprint: testRelayFP}, ErrValidation},
 		{"short fingerprint", "", RelayRegistration{Name: "a", URL: testRelayURL, Fingerprint: "sha256:abcd"}, ErrValidation},
@@ -565,6 +566,12 @@ func TestTicketsDieWithKeyAndPeer(t *testing.T) {
 	}
 	if _, err := env.relays.Admit(ctx, relay.ID, bobs); !errors.Is(err, ErrForbidden) {
 		t.Errorf("ticket of a deleted peer: %v", err)
+	}
+	// Whoever still asks for the deleted peer's tickets, a stream that
+	// has not heard of the deletion yet, is told the peer is gone and
+	// not that something broke.
+	if g, err := env.relays.Tickets(ctx, bob.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("tickets for a deleted peer: %v %v", g, err)
 	}
 }
 
