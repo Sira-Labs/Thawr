@@ -347,14 +347,15 @@ func (l *Link) admitted(a *thawrv1.RelayAdmitted) {
 	if !ok || !visOK {
 		// A yes that cannot be read opens nothing, and it is no refusal
 		// either: the device keeps its ticket and tries again.
-		if waiting {
-			ch <- admitResult{err: ErrServerAway}
-		}
 		if ok {
 			// The answer would have replaced what the device may reach.
 			// Sessions it already has rest on a set that is no longer
-			// known to hold, so they end, as for an unreadable update.
+			// known to hold, so they end, as for an unreadable update,
+			// and before the request that asked hears of it.
 			l.opts.Sessions.Revoke(key)
+		}
+		if waiting {
+			ch <- admitResult{err: ErrServerAway}
 		}
 		l.mu.Unlock()
 		l.log.Warn("relay: the server's answer to a ticket names a key that cannot be read")
