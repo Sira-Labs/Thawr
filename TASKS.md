@@ -1031,10 +1031,16 @@ tree that followed. One commit each, highest severity first.
         from the server's tracking by the late report of its leaving
         and get no more updates or revocations (review of #77).
       - S8-3b: a directive with a key that cannot be read is not
-        applied in part. An unreadable `admitted` is 503, not 401;
-        an unreadable `visibility` ends the device's sessions, since
-        neither the old nor the new set can be trusted (review of
-        #77).
+        applied in part. An unreadable `admitted` is 503, not 401.
+        A `visibility` whose device key reads but whose list does
+        not ends that device's sessions, since neither the old nor
+        the new set can be trusted; one whose device key itself
+        cannot be read names nobody and is dropped with a warning
+        (review of #77).
+      - S8-3b: a ticket question gets its id and its place in the
+        stream in one step. The server reads a `closed` report as
+        covering every earlier id, which only holds when ids arrive
+        in order (review of #77).
       - S8-3b: a state directory that already exists with access for
         others is narrowed to 0700 on every write and at start; the
         node does not refuse to start over it (review of #77).

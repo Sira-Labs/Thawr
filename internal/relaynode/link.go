@@ -377,16 +377,18 @@ func (l *Link) Admit(ctx context.Context, ticket []byte) (relay.Grant, error) {
 		l.mu.Unlock()
 		return relay.Grant{}, ErrServerAway
 	}
+	// The id is taken and the question queued in one step, so questions
+	// reach the server in the order of their ids: a closed report names
+	// the last id it covers, and the server reads every earlier id as
+	// covered. Queueing never waits.
 	l.nextID++
 	id := l.nextID
-	l.pending[id] = ch
-	l.mu.Unlock()
 	if !l.enqueue(&thawrv1.RelayEvent{Event: &thawrv1.RelayEvent_Admit{Admit: &thawrv1.RelayAdmit{RequestId: id, Ticket: ticket}}}) {
-		if res, answered := l.giveUp(id, ch); answered {
-			return res.grant, res.err
-		}
+		l.mu.Unlock()
 		return relay.Grant{}, ErrServerAway
 	}
+	l.pending[id] = ch
+	l.mu.Unlock()
 	select {
 	case res := <-ch:
 		return res.grant, res.err

@@ -165,8 +165,9 @@ func TestValidatePublicURL(t *testing.T) {
 		}
 	}
 	// What was typed is not repeated: it may hold a password.
-	typed := "https://operator:" + filepath.Base(t.TempDir()) + "@relay.example.com:443"
-	if _, err := ValidatePublicURL(typed); err == nil || strings.Contains(err.Error(), "operator") || strings.Contains(err.Error(), filepath.Base(t.TempDir())) {
+	generated := "generated-" + filepath.Base(t.TempDir())
+	typed := "https://operator:" + generated + "@relay.example.com:443"
+	if _, err := ValidatePublicURL(typed); err == nil || strings.Contains(err.Error(), "operator") || strings.Contains(err.Error(), generated) {
 		t.Errorf("a url with credentials: %v", err)
 	}
 }
@@ -525,6 +526,11 @@ func TestNodeRunAgainAfterBindFailure(t *testing.T) {
 	stop()
 	if err := <-done; err != nil {
 		t.Errorf("second Run: %v", err)
+	}
+	// It has served now; another Run would listen with a closed
+	// connection to the server and admit nobody, so it is refused.
+	if err := node.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "already served") {
+		t.Errorf("Run on a node that has served: %v", err)
 	}
 }
 

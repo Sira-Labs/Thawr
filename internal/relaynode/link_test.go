@@ -570,3 +570,32 @@ func TestBackoffBounds(t *testing.T) {
 		}
 	}
 }
+
+// TestLinkAdmitIDsInStreamOrder: questions asked at the same time reach
+// the server in the order of their ids. The server takes a closed
+// report to cover every earlier id, which holds only then.
+func TestLinkAdmitIDsInStreamOrder(t *testing.T) {
+	e := newLinkEnv(t, time.Minute, nil)
+	s, _ := e.attach(t.Context())
+	const questions = 48
+	ctx, giveUp := context.WithCancel(t.Context())
+	var asked sync.WaitGroup
+	for range questions {
+		asked.Go(func() {
+			_, _ = e.link.Admit(ctx, make([]byte, relay.TicketLen))
+		})
+	}
+	var last uint64
+	for range questions {
+		admit := e.event(s).GetAdmit()
+		if admit == nil {
+			t.Fatal("an event that is no question")
+		}
+		if admit.GetRequestId() <= last {
+			t.Fatalf("request %d reached the stream after request %d", admit.GetRequestId(), last)
+		}
+		last = admit.GetRequestId()
+	}
+	giveUp()
+	asked.Wait()
+}

@@ -62,6 +62,9 @@ type Node struct {
 	handler *relay.TicketHandler
 	link    *Link
 	addr    atomic.Pointer[string]
+	// started is set once the listener is open: from then on the node's
+	// connection to the server ends with Run.
+	started atomic.Bool
 }
 
 // New loads a registered node from its state directory and wires it
@@ -143,13 +146,17 @@ func New(opts Options) (*Node, error) {
 
 // Run serves until ctx is done. It returns an error only when the
 // listener cannot be opened or fails. A node whose listener could not
-// be opened can be run again; one that has served cannot, since its
-// connection to the server is closed with it.
+// be opened can be run again; one that has served cannot and says so,
+// since its connection to the server is closed with it.
 func (n *Node) Run(ctx context.Context) error {
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", n.opts.Listen)
 	if err != nil {
 		return fmt.Errorf("relaynode: listen on %s: %w", n.opts.Listen, err)
+	}
+	if !n.started.CompareAndSwap(false, true) {
+		_ = ln.Close()
+		return errors.New("relaynode: this node has already served; build a new one")
 	}
 	defer func() { _ = n.conn.Close() }()
 	addr := ln.Addr().String()
