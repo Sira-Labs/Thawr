@@ -13,3 +13,9 @@ var ErrConflict = errors.New("store: already exists")
 func isUniqueViolation(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
+
+// isForeignKeyViolation recognises a row that refers to one that is not
+// there, by the same means.
+func isForeignKeyViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "FOREIGN KEY constraint failed")
+}

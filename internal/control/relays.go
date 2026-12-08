@@ -602,6 +602,17 @@ func (r *Relays) Tickets(ctx context.Context, peerID string) ([]RelayTicketGrant
 		c, ok := r.tickets[key]
 		if !ok || !now.Before(c.issued.Add(r.ticketTTL/2)) {
 			c, err = r.issueTicketLocked(ctx, key, now)
+			if errors.Is(err, store.ErrNotFound) {
+				// The peer or the relay was deleted while this ran. A
+				// peer that is gone gets no tickets, and its caller hears
+				// that it is gone; a relay that is gone is left out.
+				if _, perr := r.store.Peers().GetByID(ctx, peerID); errors.Is(perr, store.ErrNotFound) {
+					return nil, fmt.Errorf("control: relay tickets for peer %s: %w", peerID, ErrNotFound)
+				} else if perr != nil {
+					return nil, fmt.Errorf("control: relay tickets for peer %s: %w", peerID, perr)
+				}
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}

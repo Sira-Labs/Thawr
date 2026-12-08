@@ -1051,6 +1051,13 @@ tree that followed. One commit each, highest severity first.
       - S8-3b: `client.ServerAddr` doubled the brackets of an IPv6
         literal without a port; fixed there, since the relay node
         uses the same helper (review of #77).
+      - S8-3b: a peer deleted while a relay's stream recomputed what
+        it may reach made the ticket insert fail on its foreign key,
+        and the stream ended with an internal error
+        (`TestAttachRevokeOnDelete` failed about one run in ten, seen
+        on macOS CI). The store now reports that as not found: a
+        peer that is gone is revoked, a relay that is gone is left
+        out of the tickets. The fault is from S8-2b3, found here.
       - S8-3b: the grace period only starts for a stream the server
         took; `--server-grace 0` is the zero value of the option, so
         the command, not the package, supplies the 5 min default.

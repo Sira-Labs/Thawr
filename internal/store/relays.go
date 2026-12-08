@@ -249,6 +249,10 @@ func (s *RelayTickets) Put(ctx context.Context, t RelayTicket) error {
 	if isUniqueViolation(err) {
 		return fmt.Errorf("relay ticket: %w", ErrConflict)
 	}
+	if isForeignKeyViolation(err) {
+		// The peer or the relay was deleted since the caller looked.
+		return fmt.Errorf("store: relay ticket for peer %s at relay %s: %w", t.PeerID, t.RelayID, ErrNotFound)
+	}
 	if err != nil {
 		return fmt.Errorf("store: put relay ticket for peer %s at relay %s: %w", t.PeerID, t.RelayID, err)
 	}

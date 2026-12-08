@@ -567,6 +567,12 @@ func TestTicketsDieWithKeyAndPeer(t *testing.T) {
 	if _, err := env.relays.Admit(ctx, relay.ID, bobs); !errors.Is(err, ErrForbidden) {
 		t.Errorf("ticket of a deleted peer: %v", err)
 	}
+	// Whoever still asks for the deleted peer's tickets, a stream that
+	// has not heard of the deletion yet, is told the peer is gone and
+	// not that something broke.
+	if g, err := env.relays.Tickets(ctx, bob.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("tickets for a deleted peer: %v %v", g, err)
+	}
 }
 
 func TestTicketTTLBounds(t *testing.T) {
