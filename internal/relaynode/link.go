@@ -86,12 +86,14 @@ type LinkStatus struct {
 	// Attached reports whether the server took the current stream.
 	Attached bool `json:"attached"`
 	// Since is when the link attached or, when it is not, lost the
-	// server; zero before the first attachment.
-	Since time.Time `json:"since"`
+	// server; nil before the first attachment.
+	Since *time.Time `json:"since,omitempty"`
 	// GraceLeft is how long the sessions from before the loss are still
-	// kept; zero when attached or when none are kept.
-	GraceLeft     time.Duration `json:"grace_left_ns"`
-	ServerVersion string        `json:"server_version,omitempty"`
+	// kept; zero when attached or when none are kept. On the wire it is
+	// GraceLeftSeconds, rounded up.
+	GraceLeft        time.Duration `json:"-"`
+	GraceLeftSeconds int64         `json:"grace_left_seconds"`
+	ServerVersion    string        `json:"server_version,omitempty"`
 }
 
 type admitResult struct {
@@ -207,8 +209,8 @@ func (l *Link) Run(ctx context.Context) {
 
 // session runs one stream from hello to its end. It reports whether the
 // server took it.
-func (l *Link) session(ctx context.Context) (bool, error) {
-	ctx, cancel := context.WithCancel(ctx)
+func (l *Link) session(parent context.Context) (bool, error) {
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	stream, err := l.opts.Connect(ctx)
 	if err != nil {
@@ -241,7 +243,7 @@ func (l *Link) session(ctx context.Context) (bool, error) {
 	}
 	cancel()
 	<-writerDone
-	l.lost()
+	l.lost(parent.Err() != nil)
 	return attached, err
 }
 
@@ -424,7 +426,7 @@ func (l *Link) giveUp(id uint64, ch chan admitResult) (admitResult, bool) {
 // lost runs when a stream has ended: nobody waits for an answer any
 // more, and the sessions the server vouched for start their grace
 // period, or end at once when there is none.
-func (l *Link) lost() {
+func (l *Link) lost(stopping bool) {
 	l.out.Store(nil)
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -442,6 +444,10 @@ func (l *Link) lost() {
 		return
 	}
 	l.holding = true
+	if stopping {
+		// The link itself is going down; Run ends the sessions next.
+		return
+	}
 	l.log.Warn("relay: server lost; sessions are kept for the grace period", "grace", l.opts.Grace.String())
 }
 
@@ -475,9 +481,14 @@ func (l *Link) Absent(src, dst relay.Key) {
 func (l *Link) Status() LinkStatus {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	st := LinkStatus{Attached: l.attached, Since: l.since, ServerVersion: l.version}
+	st := LinkStatus{Attached: l.attached, ServerVersion: l.version}
+	if !l.since.IsZero() {
+		since := l.since
+		st.Since = &since
+	}
 	if l.holding {
 		st.GraceLeft = max(l.opts.Grace-l.opts.Now().Sub(l.since), 0)
+		st.GraceLeftSeconds = int64((st.GraceLeft + time.Second - 1) / time.Second)
 	}
 	return st
 }
