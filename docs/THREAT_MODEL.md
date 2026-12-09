@@ -134,6 +134,21 @@ so it reconstructs what happened through the API, not what root did.
 | Malicious dependency | Short dependency list, all pure Go, pinned in `go.sum`; `govulncheck` in CI; new dependencies need an entry in the architecture table |
 | Tampered release binary | Releases are built by CI from tags; checksums published; reproducible builds (`-trimpath`, fixed build info) are a Phase 1 CI goal |
 
+### T7 Compromised or false relay node
+
+A standalone relay node (spec 016) runs on a host of its own, usually a
+smaller and less guarded one than the server. It is not a peer: it has
+no WireGuard key, no overlay address and no place in the policy.
+
+| Threat | Mitigation / residual risk |
+|---|---|
+| A relay host is taken over | It sees which keys exchange packets through it, how much, and from which addresses, as the server's relay does. It holds ciphertext, tickets valid only at itself and its own relay secret: no node secret, no peer key, no policy. It can drop or delay. It can forward a frame between two sessions that are not visible to each other, which the receiver's WireGuard device discards because it has no such peer. `thawr admin relay delete` removes it from every netmap within one generation |
+| A relay secret is stolen | The thief can attach as that relay and see what it would see. The secret is in a 0600 file in a 0700 directory and opens nothing on the control service a device uses. The admin deletes the relay and registers it again |
+| A ticket is read off a device | It admits its holder at one relay as that device until it expires (1 h by default) or the peer is deleted or rotates its key, and reaches only what that device may reach. It is no credential for the control plane, and a device never presents its node secret to a relay node |
+| A device is pointed at a false relay | The relay list and each relay's certificate fingerprint come from the server over the pinned connection; a server that lies about them could already withhold or invent peers (T4). The network lock is unaffected: a relay never sees plaintext and vouches for nothing |
+| The server is unreachable for the relay | The relay cannot check a ticket by itself, so it admits nobody new (`503`, not a refusal) and closes every session after `--server-grace` (5 min by default, 0 at once). A server that returns finds the kept sessions closed too, since it would not update or revoke what it does not know. Fails closed |
+| A local user stops or reads the relay | The local control socket is owner only (Administrators on Windows); `relay status` and `relay down` need the same rights as the state directory |
+
 ## Security requirements derived from the model
 
 These are checked by tests where possible.
@@ -187,6 +202,13 @@ These are checked by tests where possible.
     pre-015 netmap unchanged, and a router masquerades IPv6 only for
     the overlay's `/64` (tests: `TestNetMapIPv6`, `TestFilterSetForIPv6`,
     `TestUserspaceFilterIPv6`, `TestHubIPv6`).
+15. A relay node lets in nobody without the server's yes to a ticket,
+    answers every wrong credential alike before a frame is read,
+    forwards only between the keys the server named, ends a revoked
+    device's sessions, and without the server admits nobody and closes
+    every session after the grace period (tests: `TestTicketAuth`,
+    `TestRemoteVisibility`, `TestServerGrace`, `TestNodeWithServer`,
+    `TestAttachRevokeOnDelete`).
 
 ## Explicitly out of scope for v1
 

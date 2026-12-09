@@ -21,3 +21,7 @@ func restrictDir(dir string) error {
 	}
 	return os.Chmod(dir, 0o700) //nolint:gosec // a directory needs its search bit; 0700 is owner only
 }
+
+// restrictSocket leaves the local socket to its owner: whoever can
+// write to it can stop the relay.
+func restrictSocket(path string) error { return os.Chmod(path, 0o600) }

@@ -32,7 +32,10 @@ type Options struct {
 	// Listen is the local bind address (":443").
 	Listen string
 	// Grace is --server-grace.
-	Grace   time.Duration
+	Grace time.Duration
+	// Socket is the local control socket for `relay status` and `relay
+	// down`; empty serves none.
+	Socket  string
 	Version string
 	Now     func() time.Time
 	Logger  *slog.Logger
@@ -40,13 +43,15 @@ type Options struct {
 
 // Status is what `relay status` shows.
 type Status struct {
-	Name      string      `json:"name"`
-	RelayID   string      `json:"relay_id"`
-	Server    string      `json:"server"`
-	PublicURL string      `json:"public_url"`
-	Listen    string      `json:"listen"`
-	Link      LinkStatus  `json:"link"`
-	Relay     relay.Stats `json:"relay"`
+	Name      string `json:"name"`
+	RelayID   string `json:"relay_id"`
+	Version   string `json:"version"`
+	Server    string `json:"server"`
+	PublicURL string `json:"public_url"`
+	// Listen is the address the listener is bound to, empty before Run.
+	Listen string      `json:"listen"`
+	Link   LinkStatus  `json:"link"`
+	Relay  relay.Stats `json:"relay"`
 }
 
 // Node is a standalone relay: one TLS listener that serves GET /relay
@@ -144,11 +149,24 @@ func New(opts Options) (*Node, error) {
 	return n, nil
 }
 
-// Run serves until ctx is done. It returns an error only when the
-// listener cannot be opened or fails. A node whose listener could not
+// Run serves until ctx is done or `relay down` arrives on the local
+// socket. It returns an error only when the socket or the listener
+// cannot be opened, or the listener fails; ErrAlreadyRunning when
+// another node holds the socket. A node whose listener could not
 // be opened can be run again; one that has served cannot and says so,
 // since its connection to the server is closed with it.
 func (n *Node) Run(ctx context.Context) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	// The local socket comes first: a second node on this host stops
+	// here, before it takes a port or attaches as the same relay.
+	if n.opts.Socket != "" {
+		local, err := openLocal(ctx, n.opts.Socket, n.Status, stop)
+		if err != nil {
+			return err
+		}
+		defer local.Close()
+	}
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", n.opts.Listen)
 	if err != nil {
@@ -173,8 +191,6 @@ func (n *Node) Run(ctx context.Context) error {
 	}
 	n.log.Info("relay listener ready", "addr", addr, "name", n.state.Name, "public_url", n.state.PublicURL)
 
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
 	linkDone := make(chan struct{})
 	go func() {
 		defer close(linkDone)
@@ -212,6 +228,6 @@ func (n *Node) Addr() string {
 
 // Status reports the node's state.
 func (n *Node) Status() Status {
-	return Status{Name: n.state.Name, RelayID: n.state.RelayID, Server: n.state.Server, PublicURL: n.state.PublicURL,
+	return Status{Name: n.state.Name, RelayID: n.state.RelayID, Version: n.opts.Version, Server: n.state.Server, PublicURL: n.state.PublicURL,
 		Listen: n.Addr(), Link: n.link.Status(), Relay: n.srv.Stats()}
 }

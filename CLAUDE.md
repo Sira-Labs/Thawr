@@ -51,6 +51,7 @@ make integration   # go test -race -tags integration ./tests/... (Linux, needs C
 make release VERSION=vX.Y.Z   # scripts/release.sh: reproducible archives, SHA256SUMS, Homebrew formula in dist/
 make release-verify           # builds two targets twice, fails unless byte-identical
                    # thawr server|client install|uninstall register the binary with systemd, launchd or the Windows SCM (root)
+                   # thawr relay up|status|down run a standalone relay node (spec 016); relay status exits like client status
 make proto         # regenerate gRPC/protobuf code (buf + plugins via go run, nothing to install)
 ```
 
@@ -61,7 +62,7 @@ Toolchain: Go 1.26 or newer; `go.mod` pins the minimum. No CGO anywhere
 ## Repository layout
 
 ```
-cmd/thawr/          entry point, subcommands server | client | admin
+cmd/thawr/          entry point, subcommands server | client | relay | admin
 internal/control/   peer registry, keys, enrollment, policy engine, netmap; path/ = candidate order + path state machine
 internal/stun/      STUN codec (copied from Tailscale), client discovery, rate-limited server
 internal/relay/     relay server and client-side relay proxy

@@ -415,12 +415,20 @@ func TestNodeWithServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	node, err := New(Options{StateDir: dir, Listen: "127.0.0.1:0", Grace: time.Minute, Version: "0.2.0", Logger: quiet})
+	socket := filepath.Join(shortDir(t), "relay.sock")
+	if err := CheckNotRunning(socket); err != nil {
+		t.Fatalf("nobody runs yet: %v", err)
+	}
+	node, err := New(Options{StateDir: dir, Listen: "127.0.0.1:0", Grace: time.Minute, Socket: socket, Version: "0.2.0", Logger: quiet})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st := node.Status(); st.Name != "riyadh-1" || st.Link.Attached || st.Listen != "" {
+	if st := node.Status(); st.Name != "riyadh-1" || st.Link.Attached || st.Listen != "" || st.Link.Since != nil {
 		t.Errorf("status before Run: %+v", st)
+	}
+	local := NewLocalClient(socket)
+	if _, err := local.Status(ctx); err == nil {
+		t.Error("the local socket answered before Run")
 	}
 	runErr := make(chan error, 1)
 	go func() { runErr <- node.Run(ctx) }()
@@ -445,6 +453,26 @@ func TestNodeWithServer(t *testing.T) {
 	}
 	if st := node.Status(); st.Link.ServerVersion != "9.9.9" || st.Listen == "" {
 		t.Errorf("status when attached: %+v", st)
+	}
+	// The same over the local socket, which only its owner may use, and
+	// which makes this the one relay node on the host.
+	if st, err := local.Status(ctx); err != nil || st.Name != "riyadh-1" || st.Version != "0.2.0" || !st.Link.Attached || st.Link.Since == nil || st.Listen != node.Addr() {
+		t.Errorf("status over the socket: %+v %v", st, err)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(socket); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("socket mode: %v %v", fi, err)
+		}
+	}
+	if err := CheckNotRunning(socket); !errors.Is(err, ErrAlreadyRunning) {
+		t.Errorf("CheckNotRunning next to a running node: %v", err)
+	}
+	second, err := New(Options{StateDir: dir, Listen: "127.0.0.1:0", Grace: time.Minute, Socket: socket, Logger: quiet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Run(ctx); !errors.Is(err, ErrAlreadyRunning) {
+		t.Errorf("a second node on the same socket: %v", err)
 	}
 
 	aliceID, aliceKey := cp.device("alice-laptop")
@@ -491,11 +519,27 @@ func TestNodeWithServer(t *testing.T) {
 		t.Errorf("admission without the server: %v", err)
 	}
 
-	// Stopping the node ends its sessions.
-	stop()
+	// `relay down` over the socket stops the node, which ends its
+	// sessions and gives the socket back.
+	if err := local.Down(ctx); err != nil {
+		t.Fatalf("down: %v", err)
+	}
 	if _, ok := alice.recv(); ok {
 		t.Error("a session outlived the node")
 	}
+	eventually(t, "the socket free again", func() bool { return CheckNotRunning(socket) == nil })
+}
+
+// shortDir is a temporary directory with a path short enough for a Unix
+// socket; t.TempDir can exceed the limit on macOS.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "thawr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }
 
 // TestNodeRunAgainAfterBindFailure: a node whose port was taken has
