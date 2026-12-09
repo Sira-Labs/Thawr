@@ -914,10 +914,14 @@ tree that followed. One commit each, highest severity first.
       is done (2026-12-07: `internal/relaynode` with registration, the
       state directory, the `Attach` stream with heartbeats and
       directives, reconnect, the server grace period, and the node's
-      listener). Open: S8-3c (`thawr relay up | status | install`
-      on top of `relaynode.Register` and `relaynode.Node`, the local
-      socket for `relay status`, the netns test with one relay, the
-      threat model rows). Then S8-4 client.
+      listener). S8-3c went in two parts: S8-3c1 is done (2026-12-09:
+      `thawr relay up | status | down`, the node's local socket, the
+      netns test that a relay registers and comes online, the threat
+      model rows). Open: S8-3c2 (`thawr relay install | uninstall |
+      start | stop` through `internal/svc`, with the systemd
+      integration test). Then S8-4 client; the netns test in which
+      two devices behind symmetric NATs talk through a standalone
+      relay needs the client and comes with S8-4.
       - S8-2a: nothing calls `control.Relays` yet, so no behaviour
         changes; migration 0008 adds three empty tables.
       - S8-2a: the server keeps issued tickets in memory so a device
@@ -1051,6 +1055,22 @@ tree that followed. One commit each, highest severity first.
       - S8-3b: `client.ServerAddr` doubled the brackets of an IPv6
         literal without a port; fixed there, since the relay node
         uses the same helper (review of #77).
+      - S8-3c1: the relay's local socket is owner only, without the
+        `thawr` group the client's socket has: its one write is
+        `relay down`, and status of a relay is an operator's matter.
+      - S8-3c1: `relay down` was not in the spec's command list; the
+        node needs a way to be stopped that is not a signal, as the
+        client has, and `--forget` is the documented way to register
+        again. The spec lists it now.
+      - S8-3c1: `--public-url` on a registered relay must match the
+        registered one. `hello` could replace it on the server, but
+        a typo would then silently move every device to a dead URL.
+      - S8-3c1: the README says nothing about relay nodes until
+        clients can use them (S8-4).
+      - S8-3c1: `relay status --json` gives the grace period as
+        `grace_left_seconds`, rounded up, and `since` only once the
+        link has attached; the document is not in
+        `docs/status.schema.json`, which describes `client status`.
       - S8-3b: a peer deleted while a relay's stream recomputed what
         it may reach made the ticket insert fail on its foreign key,
         and the stream ended with an internal error
