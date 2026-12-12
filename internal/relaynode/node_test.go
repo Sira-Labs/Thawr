@@ -484,6 +484,13 @@ func TestNodeWithServer(t *testing.T) {
 		_ = second.Close()
 		t.Errorf("a second node from the same state directory: %v", err)
 	}
+	// Another name for the directory is the same directory.
+	if alias := filepath.Join(shortDir(t), "alias"); os.Symlink(dir, alias) == nil {
+		if second, err := AcquireInstance(filepath.Join(shortDir(t), "other.sock"), alias); !errors.Is(err, ErrAlreadyRunning) {
+			_ = second.Close()
+			t.Errorf("a second node from a link to the state directory: %v", err)
+		}
+	}
 
 	aliceID, aliceKey := cp.device("alice-laptop")
 	bobID, bobKey := cp.device("bob-desktop")
@@ -744,7 +751,15 @@ func TestDownFromOtherStateDir(t *testing.T) {
 		t.Fatal("the node stopped for another state directory")
 	case <-time.After(100 * time.Millisecond):
 	}
-	if err := lc.DownFrom(ctx, home); err != nil {
+	// Another name for the node's directory is its directory.
+	name := home
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if alias := filepath.Join(dir, "alias"); os.Symlink(home, alias) == nil {
+		name = alias
+	}
+	if err := lc.DownFrom(ctx, name); err != nil {
 		t.Fatalf("stop for the node's own state directory: %v", err)
 	}
 	select {

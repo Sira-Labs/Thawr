@@ -81,7 +81,7 @@ func AcquireInstance(socket, stateDir string) (*Instance, error) {
 	if stateDir == "" {
 		return nil, errors.New("relaynode: the state directory path is empty")
 	}
-	stateDir, err := filepath.Abs(stateDir)
+	stateDir, err := resolveDir(stateDir)
 	if err != nil {
 		return nil, fmt.Errorf("relaynode: state directory: %w", err)
 	}
@@ -110,11 +110,46 @@ func AcquireInstance(socket, stateDir string) (*Instance, error) {
 	return &Instance{socket: socket, stateDir: stateDir, lock: lock, dirLock: dirLock}, nil
 }
 
+// resolveDir returns the one name of dir that every spelling of it
+// leads to: absolute, with symbolic links followed. The lock of a
+// state directory is named after it, so a link to the directory
+// contends for the same lock. A directory that is not there yet is
+// named through its closest ancestor that is.
+func resolveDir(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err == nil {
+		return resolved, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	parent := filepath.Dir(abs)
+	if parent == abs {
+		return abs, nil
+	}
+	parent, err = resolveDir(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(abs)), nil
+}
+
+// sameDir reports whether two paths lead to the same directory.
+func sameDir(a, b string) bool {
+	ra, errA := resolveDir(a)
+	rb, errB := resolveDir(b)
+	return errA == nil && errB == nil && ra == rb
+}
+
 // Socket is the path the instance was acquired for.
 func (i *Instance) Socket() string { return i.socket }
 
 // StateDir is the state directory the instance was acquired for,
-// absolute.
+// absolute and with symbolic links followed.
 func (i *Instance) StateDir() string { return i.stateDir }
 
 // Close gives the locks back.
@@ -175,7 +210,7 @@ func openLocal(ctx context.Context, inst *Instance, status func() Status, stop f
 		// there is no moment between the check and the stop in which
 		// another node could have taken the socket.
 		if want := r.URL.Query().Get(stateDirParam); want != "" {
-			if have := status().StateDir; filepath.Clean(want) != filepath.Clean(have) {
+			if have := status().StateDir; !sameDir(want, have) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusConflict)
 				_ = json.NewEncoder(w).Encode(otherStateDir{StateDir: have})
