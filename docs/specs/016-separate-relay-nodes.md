@@ -48,7 +48,7 @@ thawr relay up --server https://vpn.example.com --token <token> \
       --public-url https://relay-riyadh.example.com:443 [--listen :443] \
       [--state-dir /var/lib/thawr-relay]
 thawr relay status [--json]
-thawr relay down [--forget]                                # stop; --forget removes the registration
+thawr relay down [--forget] [--wait 15s]                   # stop and wait; --forget removes the registration
 thawr relay install | uninstall | start | stop             # service, as for the client
 thawr admin relay list | show <name> | delete <name>
 ```
@@ -247,8 +247,16 @@ state. Which relay carries it is an attribute of the path.
   drops, grace period remaining when the server is away. Exit codes as
   for `client status`. It talks to the running node over a local socket
   (`/var/run/thawr/relay.sock`, `--socket`, `THAWR_RELAY_SOCKET`) that
-  only its owner may use, since `relay down` goes the same way; a lock
-  file next to it makes one node per host and socket.
+  only its owner may use (SYSTEM and Administrators on Windows), since
+  `relay down` goes the same way. A lock file next to it makes one node
+  per host and socket; `relay up` takes it before it registers, so two
+  first starts cannot both spend a token. Exit 3 means nothing listens
+  on the socket; a node that is there and does not answer is an error,
+  not "not running".
+- `relay down` returns once the node has stopped. `--forget` removes
+  the registration only when no node holds the lock any more and the
+  node that was stopped ran from that state directory; an unconfirmed
+  stop removes nothing.
 - A registered relay keeps the `--public-url` it registered with. A
   different one on a later `relay up` is refused with the way to
   change it (delete on the server, `relay down --forget`, register

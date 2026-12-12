@@ -95,9 +95,34 @@ func TestStandaloneRelayRegisters(t *testing.T) {
 	if err := up.Start(); err != nil {
 		t.Fatal(err)
 	}
-	upDone := make(chan error, 1)
-	go func() { upDone <- up.Wait() }()
-	defer func() { _ = up.Process.Signal(syscall.SIGTERM) }()
+	// One place learns that the relay has exited, and both the test and
+	// its cleanup read it: the namespace and the directory must outlive
+	// the process.
+	upDone := make(chan struct{})
+	var upErr error
+	go func() {
+		upErr = up.Wait()
+		close(upDone)
+	}()
+	defer func() {
+		_ = up.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-upDone:
+		case <-time.After(10 * time.Second):
+			_ = up.Process.Kill()
+			<-upDone
+		}
+	}()
+	// relayOutput is what the relay printed, without the two secrets
+	// this test knows: a failure must not copy them into the test log.
+	secrets := []string{tok.Secret}
+	relayOutput := func() string {
+		logs := out.String()
+		for _, s := range secrets {
+			logs = strings.ReplaceAll(logs, s, "<redacted>")
+		}
+		return logs
+	}
 
 	// relayStatus runs `relay status --json` and returns the document
 	// and the exit code.
@@ -143,9 +168,13 @@ func TestStandaloneRelayRegisters(t *testing.T) {
 	if relay.Name != "riyadh-1" || relay.URL != "https://10.9.0.2:8444" {
 		t.Errorf("listed relay: %+v", relay)
 	}
-	if st, code := relayStatus(); code != 0 || st.Name != "riyadh-1" || !st.Link.Attached {
-		t.Errorf("relay status while attached: exit %d, %+v", code, st)
-	}
+	// The server lists the relay as online a moment before the relay
+	// has read the server's answer, so the relay's own view gets its
+	// own wait.
+	waitFor(t, 10*time.Second, "the relay reporting itself attached", func() bool {
+		st, code := relayStatus()
+		return code == 0 && st.Name == "riyadh-1" && st.Link.Attached
+	})
 
 	// The state directory is the operator's alone, and neither the
 	// token nor the relay secret shows up in what the node printed.
@@ -161,11 +190,14 @@ func TestStandaloneRelayRegisters(t *testing.T) {
 			t.Errorf("%s: %v %v", name, fi, err)
 		}
 	}
-	if logs := out.String(); strings.Contains(logs, tok.Secret) || strings.Contains(logs, strings.TrimSpace(string(secret))) {
-		t.Error("the relay's output contains the token or the relay secret")
+	secrets = append(secrets, strings.TrimSpace(string(secret)))
+	for _, s := range secrets {
+		if strings.Contains(out.String(), s) {
+			t.Error("the relay's output contains the token or the relay secret")
+		}
 	}
-	if !strings.Contains(out.String(), "msg=registered name=riyadh-1") {
-		t.Errorf("relay output: %s", out.String())
+	if !strings.Contains(out.String(), "msg=registered name=riyadh-1") || !strings.Contains(out.String(), "server_fingerprint="+fingerprint) {
+		t.Errorf("relay output: %s", relayOutput())
 	}
 
 	// A second node on the same socket is refused with exit 2.
@@ -186,13 +218,15 @@ func TestStandaloneRelayRegisters(t *testing.T) {
 	if downOut, err := relayNs.cmd(ctx, bin, "relay", "down", "--socket", socket).CombinedOutput(); err != nil {
 		t.Fatalf("relay down: %v\n%s", err, downOut)
 	}
+	// `relay down` returns once the node has stopped, so the process is
+	// gone, or about to be, when it is back.
 	select {
-	case err := <-upDone:
-		if err != nil {
-			t.Errorf("relay up exited with %v:\n%s", err, out.String())
+	case <-upDone:
+		if upErr != nil {
+			t.Errorf("relay up exited with %v:\n%s", upErr, relayOutput())
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatalf("relay up still running 10 s after `relay down`:\n%s", out.String())
+		t.Fatalf("relay up still running 10 s after `relay down`:\n%s", relayOutput())
 	}
 	if _, code := relayStatus(); code != 3 {
 		t.Errorf("relay status after down: exit %d, want 3", code)

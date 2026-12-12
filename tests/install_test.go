@@ -92,9 +92,12 @@ func TestInstallSystemd(t *testing.T) {
 			break
 		}
 		if time.Now().After(socketDeadline) {
-			journal, _ := exec.CommandContext(ctx, "journalctl", "-u", "thawr-server", "-n", "60", "--no-pager").CombinedOutput()
-			state, _ := exec.CommandContext(ctx, "systemctl", "status", "thawr-server", "--no-pager").CombinedOutput()
-			t.Fatalf("admin socket: not within 15s\n%s\n%s", state, journal)
+			// systemctl status exits non-zero for a unit that is not
+			// running, and its output is still what is wanted; an
+			// error with no output says why there is none.
+			journal, jerr := exec.CommandContext(ctx, "journalctl", "-u", "thawr-server", "-n", "60", "--no-pager").CombinedOutput()
+			state, serr := exec.CommandContext(ctx, "systemctl", "status", "thawr-server", "--no-pager").CombinedOutput()
+			t.Fatalf("admin socket: not within 15s\nsystemctl status (%v):\n%s\njournalctl (%v):\n%s", serr, state, jerr, journal)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
