@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -119,6 +120,12 @@ func TestRelayStatusRender(t *testing.T) {
 	lost.Link = relaynode.LinkStatus{Since: &since, GraceLeftSeconds: 180}
 	if got := render(lost); !strings.Contains(got, "unreachable for 2m") || !strings.Contains(got, "kept for another 3m") || !strings.Contains(got, "nobody new is admitted") {
 		t.Errorf("server away inside the grace period:\n%s", got)
+	}
+	// The longest grace period, rounded up to seconds, is more than a
+	// time.Duration holds; the table must not wrap it to nothing.
+	lost.Link.GraceLeftSeconds = math.MaxInt64/int64(time.Second) + 1
+	if got := render(lost); !strings.Contains(got, "kept for another 106751d") {
+		t.Errorf("server away with the longest grace period:\n%s", got)
 	}
 	lost.Link.GraceLeftSeconds = 0
 	if got := render(lost); !strings.Contains(got, "no sessions are kept") {

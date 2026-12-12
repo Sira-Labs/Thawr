@@ -341,6 +341,24 @@ func relayRunError(err error, socket string) error {
 	return err
 }
 
+// humanSeconds renders whole seconds like humanDuration does. It never
+// turns them into a time.Duration: the longest grace period, rounded up
+// to seconds, does not fit into one.
+func humanSeconds(s int64) string {
+	switch {
+	case s < 0:
+		return "0s"
+	case s < 60:
+		return fmt.Sprintf("%ds", s)
+	case s < 3600:
+		return fmt.Sprintf("%dm", s/60)
+	case s < 86400:
+		return fmt.Sprintf("%dh", s/3600)
+	default:
+		return fmt.Sprintf("%dd", s/86400)
+	}
+}
+
 // printRelayStatus renders the status as JSON or as the table of
 // `relay status`. now is passed in so the durations are testable.
 func printRelayStatus(w io.Writer, st relaynode.Status, asJSON bool, now time.Time) error {
@@ -356,7 +374,7 @@ func printRelayStatus(w io.Writer, st relaynode.Status, asJSON bool, now time.Ti
 		}
 	case st.Link.Since != nil && st.Link.GraceLeftSeconds > 0:
 		link = fmt.Sprintf("unreachable for %s; sessions are kept for another %s, nobody new is admitted",
-			humanDuration(now.Sub(*st.Link.Since)), humanDuration(time.Duration(st.Link.GraceLeftSeconds)*time.Second))
+			humanDuration(now.Sub(*st.Link.Since)), humanSeconds(st.Link.GraceLeftSeconds))
 	case st.Link.Since != nil:
 		link = fmt.Sprintf("unreachable for %s; no sessions are kept, nobody is admitted", humanDuration(now.Sub(*st.Link.Since)))
 	}
