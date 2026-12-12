@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -136,7 +138,19 @@ func openLocal(ctx context.Context, inst *Instance, status func() Status, stop f
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(status())
 	})
-	mux.HandleFunc("POST /down", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /down", func(w http.ResponseWriter, r *http.Request) {
+		// A caller that is about to remove a registration names the
+		// state directory it means. Checked here, where the node is,
+		// there is no moment between the check and the stop in which
+		// another node could have taken the socket.
+		if want := r.URL.Query().Get(stateDirParam); want != "" {
+			if have := status().StateDir; filepath.Clean(want) != filepath.Clean(have) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(otherStateDir{StateDir: have})
+				return
+			}
+		}
 		w.WriteHeader(http.StatusNoContent)
 		// The answer is on the wire before the stop begins: stopping
 		// closes this connection, and the caller would read a stop that
@@ -209,6 +223,37 @@ func (c *LocalClient) Down(ctx context.Context) error {
 	return resp.Body.Close()
 }
 
+// DownFrom asks the node to stop if it runs from stateDir, an absolute
+// path. A node that runs from another directory keeps running and the
+// error is an *OtherStateDirError.
+func (c *LocalClient) DownFrom(ctx context.Context, stateDir string) error {
+	resp, err := c.do(ctx, http.MethodPost, "/down?"+url.Values{stateDirParam: {stateDir}}.Encode())
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
+}
+
+// stateDirParam is the query parameter of a conditional stop.
+const stateDirParam = "state_dir"
+
+// otherStateDir is the body of a refused conditional stop.
+type otherStateDir struct {
+	StateDir string `json:"state_dir"`
+}
+
+// OtherStateDirError is returned by DownFrom when the node on the
+// socket runs from another state directory than the one named.
+type OtherStateDirError struct {
+	// StateDir is the directory the node runs from.
+	StateDir string
+}
+
+// Error implements error.
+func (e *OtherStateDirError) Error() string {
+	return "relaynode: the node runs from " + e.StateDir
+}
+
 func (c *LocalClient) do(ctx context.Context, method, path string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://thawr-relay"+path, nil)
 	if err != nil {
@@ -217,6 +262,14 @@ func (c *LocalClient) do(ctx context.Context, method, path string) (*http.Respon
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusConflict {
+		defer func() { _ = resp.Body.Close() }()
+		var other otherStateDir
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&other); err != nil {
+			return nil, fmt.Errorf("relaynode: local api: %s", resp.Status)
+		}
+		return nil, &OtherStateDirError{StateDir: other.StateDir}
 	}
 	if resp.StatusCode >= 300 {
 		_ = resp.Body.Close()

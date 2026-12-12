@@ -221,23 +221,24 @@ const relayStopWait = 15 * time.Second
 // the socket any more, and none ran from another state directory.
 func relayDown(ctx context.Context, out io.Writer, socket, stateDir string, forget bool, wait time.Duration) error {
 	lc := relaynode.NewLocalClient(socket)
+	var err error
 	if forget {
-		// --socket and --state-dir are separate flags; a node that
-		// answers must be the one whose registration is to go.
-		// One that is there and does not say where it runs from is not
-		// known to be that node, and is left alone.
-		st, err := lc.Status(ctx)
-		switch {
-		case errors.Is(err, fs.ErrPermission):
-			return relaySocketPermission(socket)
-		case relaynode.IsNotRunning(err):
-		case err != nil:
-			return fmt.Errorf("the relay on %s did not say which state directory it runs from; nothing was stopped or removed: %w", socket, err)
-		case !sameDir(st.StateDir, stateDir):
-			return &exitError{code: exitConfigError, err: fmt.Errorf("the relay on %s runs from %s, not from %s; nothing was stopped or removed. Pass the --state-dir that belongs to it", socket, st.StateDir, stateDir)}
+		// --socket and --state-dir are separate flags; the node that
+		// stops must be the one whose registration is to go. The node
+		// checks that itself, so no other can take the socket between
+		// a check and the stop.
+		abs, absErr := filepath.Abs(stateDir)
+		if absErr != nil {
+			return fmt.Errorf("state directory %s: %w", stateDir, absErr)
 		}
+		err = lc.DownFrom(ctx, abs)
+	} else {
+		err = lc.Down(ctx)
 	}
-	err := lc.Down(ctx)
+	var other *relaynode.OtherStateDirError
+	if errors.As(err, &other) {
+		return &exitError{code: exitConfigError, err: fmt.Errorf("the relay on %s runs from %s, not from %s; nothing was stopped or removed. Pass the --state-dir that belongs to it", socket, other.StateDir, stateDir)}
+	}
 	switch {
 	case errors.Is(err, fs.ErrPermission):
 		return relaySocketPermission(socket)
@@ -302,14 +303,6 @@ func acquireStoppedRelay(ctx context.Context, socket string, wait time.Duration)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-}
-
-// sameDir reports whether two paths name the same directory, as far as
-// their spelling tells.
-func sameDir(a, b string) bool {
-	absA, errA := filepath.Abs(a)
-	absB, errB := filepath.Abs(b)
-	return errA == nil && errB == nil && filepath.Clean(absA) == filepath.Clean(absB)
 }
 
 // waitRelayStopped returns once nothing answers on socket any more.

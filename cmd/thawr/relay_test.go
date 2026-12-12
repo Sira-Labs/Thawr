@@ -59,7 +59,12 @@ func fakeRelayNode(t *testing.T, st relaynode.Status) *fakeRelay {
 		}
 		_ = json.NewEncoder(w).Encode(st)
 	})
-	mux.HandleFunc("POST /down", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /down", func(w http.ResponseWriter, r *http.Request) {
+		if want := r.URL.Query().Get("state_dir"); want != "" && want != st.StateDir {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"state_dir": st.StateDir})
+			return
+		}
 		f.downs.Add(1)
 		if f.refuseDown {
 			http.Error(w, "busy", http.StatusInternalServerError)
@@ -256,14 +261,6 @@ func TestRelayDownForget(t *testing.T) {
 
 	own := relayStatusFixture(time.Now())
 	own.StateDir = dir
-
-	// A node that does not say where it runs from is not stopped.
-	mute := fakeRelayNode(t, own)
-	mute.brokenStatus = true
-	_, code, err = runRelay(t, "down", "--forget", "--socket", mute.sock, "--state-dir", dir)
-	if code != 1 || err == nil || !strings.Contains(err.Error(), "nothing was stopped or removed") || mute.downs.Load() != 0 || !relayRegistered(t, dir) {
-		t.Errorf("forget with a node that gives no status: exit %d, %d stops, registered=%v, %v", code, mute.downs.Load(), relayRegistered(t, dir), err)
-	}
 
 	// A node that does not confirm the stop keeps its registration.
 	stubborn := fakeRelayNode(t, own)

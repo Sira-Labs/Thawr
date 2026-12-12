@@ -708,3 +708,43 @@ func TestIsNotRunning(t *testing.T) {
 		}
 	}
 }
+
+// TestDownFromOtherStateDir: a stop that names a state directory stops
+// only the node that runs from it. The node decides, so a node that
+// took the socket a moment ago is not stopped for another's sake.
+func TestDownFromOtherStateDir(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	dir := shortDir(t)
+	inst, err := AcquireInstance(filepath.Join(dir, "relay.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = inst.Close() }()
+	home := filepath.Join(dir, "state")
+	stopped := make(chan struct{})
+	local, err := openLocal(ctx, inst, func() Status { return Status{StateDir: home} }, func() { close(stopped) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	lc := NewLocalClient(inst.Socket())
+
+	var other *OtherStateDirError
+	if err := lc.DownFrom(ctx, filepath.Join(dir, "elsewhere")); !errors.As(err, &other) || other.StateDir != home {
+		t.Fatalf("stop for another state directory: %v", err)
+	}
+	select {
+	case <-stopped:
+		t.Fatal("the node stopped for another state directory")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := lc.DownFrom(ctx, home); err != nil {
+		t.Fatalf("stop for the node's own state directory: %v", err)
+	}
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatal("the node did not stop")
+	}
+}
