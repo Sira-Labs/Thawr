@@ -168,7 +168,7 @@ func Register(ctx context.Context, opts RegisterOptions) (State, error) {
 		return State{}, fmt.Errorf("%w; the token is used up: delete relay %s on the server and register with a new one", err, st.Name)
 	}
 	if err := SaveState(opts.StateDir, st); err != nil {
-		_ = Forget(opts.StateDir)
+		_, _ = Forget(opts.StateDir)
 		return State{}, fmt.Errorf("%w; the token is used up: delete relay %s on the server and register with a new one", err, st.Name)
 	}
 	return st, nil

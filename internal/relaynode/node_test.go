@@ -254,8 +254,11 @@ func TestStateDir(t *testing.T) {
 	if _, err := LoadState(dir); err == nil || errors.Is(err, ErrNotRegistered) {
 		t.Errorf("incomplete state: %v", err)
 	}
-	if err := Forget(dir); err != nil {
-		t.Fatal(err)
+	if removed, err := Forget(dir); err != nil || !removed {
+		t.Fatalf("forget: %v %v", removed, err)
+	}
+	if removed, err := Forget(dir); err != nil || removed {
+		t.Errorf("forget twice: %v %v", removed, err)
 	}
 	if _, err := LoadState(dir); !errors.Is(err, ErrNotRegistered) {
 		t.Errorf("after Forget: %v", err)
@@ -419,7 +422,12 @@ func TestNodeWithServer(t *testing.T) {
 	if err := CheckNotRunning(socket); err != nil {
 		t.Fatalf("nobody runs yet: %v", err)
 	}
-	node, err := New(Options{StateDir: dir, Listen: "127.0.0.1:0", Grace: time.Minute, Socket: socket, Version: "0.2.0", Logger: quiet})
+	inst, err := AcquireInstance(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = inst.Close() }()
+	node, err := New(Options{StateDir: dir, Listen: "127.0.0.1:0", Grace: time.Minute, Instance: inst, Version: "0.2.0", Logger: quiet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +464,7 @@ func TestNodeWithServer(t *testing.T) {
 	}
 	// The same over the local socket, which only its owner may use, and
 	// which makes this the one relay node on the host.
-	if st, err := local.Status(ctx); err != nil || st.Name != "riyadh-1" || st.Version != "0.2.0" || !st.Link.Attached || st.Link.Since == nil || st.Listen != node.Addr() {
+	if st, err := local.Status(ctx); err != nil || st.Name != "riyadh-1" || st.Version != "0.2.0" || !st.Link.Attached || st.Link.Since == nil || st.Listen != node.Addr() || st.StateDir != dir {
 		t.Errorf("status over the socket: %+v %v", st, err)
 	}
 	if runtime.GOOS != "windows" {
@@ -467,11 +475,8 @@ func TestNodeWithServer(t *testing.T) {
 	if err := CheckNotRunning(socket); !errors.Is(err, ErrAlreadyRunning) {
 		t.Errorf("CheckNotRunning next to a running node: %v", err)
 	}
-	second, err := New(Options{StateDir: dir, Listen: "127.0.0.1:0", Grace: time.Minute, Socket: socket, Logger: quiet})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := second.Run(ctx); !errors.Is(err, ErrAlreadyRunning) {
+	if second, err := AcquireInstance(socket); !errors.Is(err, ErrAlreadyRunning) {
+		_ = second.Close()
 		t.Errorf("a second node on the same socket: %v", err)
 	}
 
@@ -528,6 +533,104 @@ func TestNodeWithServer(t *testing.T) {
 		t.Error("a session outlived the node")
 	}
 	eventually(t, "the socket free again", func() bool { return CheckNotRunning(socket) == nil })
+	if _, err := os.Lstat(socket); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the stopped node left its socket behind: %v", err)
+	}
+	if _, err := local.Status(ctx); !IsNotRunning(err) {
+		t.Errorf("status of a stopped node is not \"not running\": %v", err)
+	}
+	if err := inst.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := AcquireInstance(socket)
+	if err != nil {
+		t.Fatalf("the lock of a stopped node: %v", err)
+	}
+	_ = again.Close()
+}
+
+// TestLocalSocketPath: the node takes over a socket a dead node left
+// behind and nothing else: a file at that path is somebody's, and it
+// is neither removed nor served on. The socket is its owner's from the
+// first moment, whatever the umask.
+func TestLocalSocketPath(t *testing.T) {
+	ctx := context.Background()
+	dir := shortDir(t)
+	status := func() Status { return Status{Name: "riyadh-1"} }
+
+	file := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(file, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := AcquireInstance(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openLocal(ctx, inst, status, func() {}); err == nil || !strings.Contains(err.Error(), "is not a socket") {
+		t.Errorf("a regular file at the socket path: %v", err)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "keep me" {
+		t.Errorf("the file at the socket path was touched: %q %v", data, err)
+	}
+	_ = inst.Close()
+
+	// A socket nobody listens on any more.
+	socket := filepath.Join(dir, "relay.sock")
+	var lc net.ListenConfig
+	dead, err := lc.Listen(ctx, "unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead.(*net.UnixListener).SetUnlinkOnClose(false)
+	_ = dead.Close()
+	if err := CheckNotRunning(socket); err != nil {
+		t.Fatalf("a dead socket counts as running: %v", err)
+	}
+	inst, err = AcquireInstance(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = inst.Close() }()
+	stopped := make(chan struct{})
+	api, err := openLocal(ctx, inst, status, func() { close(stopped) })
+	if err != nil {
+		t.Fatalf("over a stale socket: %v", err)
+	}
+	defer api.Close()
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(socket); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("socket mode: %v %v", fi, err)
+		}
+	}
+	// Nothing but the socket and its lock is left next to it.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if strings.Join(names, " ") != "notes.txt notes.txt.lock relay.sock relay.sock.lock" {
+		t.Errorf("socket directory holds %v", names)
+	}
+	client := NewLocalClient(socket)
+	if st, err := client.Status(ctx); err != nil || st.Name != "riyadh-1" {
+		t.Errorf("status over the socket: %+v %v", st, err)
+	}
+	// The stop is answered before it begins.
+	if err := client.Down(ctx); err != nil {
+		t.Errorf("down: %v", err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(3 * time.Second):
+		t.Error("down did not reach the node")
+	}
+
+	if _, err := AcquireInstance(""); err == nil {
+		t.Error("an empty socket path was accepted")
+	}
 }
 
 // shortDir is a temporary directory with a path short enough for a Unix

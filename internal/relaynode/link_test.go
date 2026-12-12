@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -519,6 +520,25 @@ func TestServerGrace(t *testing.T) {
 	e.link.checkGrace()
 	if !e.vis.Known(alice) {
 		t.Error("the grace period of an earlier loss closed a session of the attached link")
+	}
+}
+
+// TestGraceLeftSecondsRoundsUp: the seconds on the wire are the grace
+// period rounded up, also for the longest period a duration holds.
+func TestGraceLeftSecondsRoundsUp(t *testing.T) {
+	for grace, want := range map[time.Duration]int64{
+		time.Minute:                      60,
+		1500 * time.Millisecond:          2,
+		time.Duration(math.MaxInt64):     math.MaxInt64/int64(time.Second) + 1,
+		90*time.Second + time.Nanosecond: 91,
+	} {
+		e := newLinkEnv(t, grace, nil)
+		s, done := e.attach(t.Context())
+		s.fail <- io.EOF
+		<-done
+		if st := e.link.Status(); st.GraceLeftSeconds != want || st.GraceLeft != grace {
+			t.Errorf("grace %s: %d seconds left, want %d", grace, st.GraceLeftSeconds, want)
+		}
 	}
 }
 

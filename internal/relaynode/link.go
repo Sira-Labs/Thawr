@@ -488,7 +488,12 @@ func (l *Link) Status() LinkStatus {
 	}
 	if l.holding {
 		st.GraceLeft = max(l.opts.Grace-l.opts.Now().Sub(l.since), 0)
-		st.GraceLeftSeconds = int64((st.GraceLeft + time.Second - 1) / time.Second)
+		// Rounded up without adding to the duration, which may be as
+		// large as a duration gets.
+		st.GraceLeftSeconds = int64(st.GraceLeft / time.Second)
+		if st.GraceLeft%time.Second != 0 {
+			st.GraceLeftSeconds++
+		}
 	}
 	return st
 }

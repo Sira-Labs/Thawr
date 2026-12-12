@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -33,19 +34,25 @@ type Options struct {
 	Listen string
 	// Grace is --server-grace.
 	Grace time.Duration
-	// Socket is the local control socket for `relay status` and `relay
-	// down`; empty serves none.
-	Socket  string
-	Version string
-	Now     func() time.Time
-	Logger  *slog.Logger
+	// Instance is the claim on the local control socket for `relay
+	// status` and `relay down`, taken with AcquireInstance before
+	// anything was written; nil serves none. Its holder closes it after
+	// Run.
+	Instance *Instance
+	Version  string
+	Now      func() time.Time
+	Logger   *slog.Logger
 }
 
 // Status is what `relay status` shows.
 type Status struct {
-	Name      string `json:"name"`
-	RelayID   string `json:"relay_id"`
-	Version   string `json:"version"`
+	Name    string `json:"name"`
+	RelayID string `json:"relay_id"`
+	Version string `json:"version"`
+	// StateDir is the node's state directory, absolute, so `relay down
+	// --forget` can tell that the node it stopped is the one whose
+	// registration it removes.
+	StateDir  string `json:"state_dir"`
 	Server    string `json:"server"`
 	PublicURL string `json:"public_url"`
 	// Listen is the address the listener is bound to, empty before Run.
@@ -89,6 +96,9 @@ func New(opts Options) (*Node, error) {
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
+	}
+	if abs, err := filepath.Abs(opts.StateDir); err == nil {
+		opts.StateDir = abs
 	}
 	st, err := LoadState(opts.StateDir)
 	if err != nil {
@@ -151,17 +161,16 @@ func New(opts Options) (*Node, error) {
 
 // Run serves until ctx is done or `relay down` arrives on the local
 // socket. It returns an error only when the socket or the listener
-// cannot be opened, or the listener fails; ErrAlreadyRunning when
-// another node holds the socket. A node whose listener could not
+// cannot be opened, or the listener fails. A node whose listener could not
 // be opened can be run again; one that has served cannot and says so,
 // since its connection to the server is closed with it.
 func (n *Node) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	// The local socket comes first: a second node on this host stops
-	// here, before it takes a port or attaches as the same relay.
-	if n.opts.Socket != "" {
-		local, err := openLocal(ctx, n.opts.Socket, n.Status, stop)
+	// The local socket comes first, so status and stop work from the
+	// moment the node holds a port.
+	if n.opts.Instance != nil {
+		local, err := openLocal(ctx, n.opts.Instance, n.Status, stop)
 		if err != nil {
 			return err
 		}
@@ -228,6 +237,6 @@ func (n *Node) Addr() string {
 
 // Status reports the node's state.
 func (n *Node) Status() Status {
-	return Status{Name: n.state.Name, RelayID: n.state.RelayID, Version: n.opts.Version, Server: n.state.Server, PublicURL: n.state.PublicURL,
+	return Status{Name: n.state.Name, RelayID: n.state.RelayID, Version: n.opts.Version, StateDir: n.opts.StateDir, Server: n.state.Server, PublicURL: n.state.PublicURL,
 		Listen: n.Addr(), Link: n.link.Status(), Relay: n.srv.Stats()}
 }

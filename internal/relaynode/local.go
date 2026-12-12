@@ -51,20 +51,23 @@ func CheckNotRunning(socket string) error {
 	return fmt.Errorf("%w on %s", ErrAlreadyRunning, socket)
 }
 
-// localAPI is the node's local control socket: status and stop, for
-// `thawr relay status` and `thawr relay down`. It has no authentication
-// of its own; the socket's access list is the authentication.
-type localAPI struct {
-	lock *flock.Lock
-	ln   net.Listener
-	srv  *http.Server
+// Instance is this process's claim to be the one relay node on a local
+// socket: a lock file next to it, held until Close. Dialing the socket
+// tells whether a node already serves it, but two nodes starting
+// together both see nobody; the lock is what makes exactly one of them
+// the node. It is taken before anything is written, registration
+// included, and passed to the Node that serves the socket.
+type Instance struct {
+	socket string
+	lock   *flock.Lock
 }
 
-// openLocal makes this process the one relay node on socket and starts
-// listening there. Dialing tells whether a node already serves the
-// socket, but two nodes starting together both see nobody; the lock
-// file next to it is what makes exactly one of them the node.
-func openLocal(ctx context.Context, socket string, status func() Status, stop func()) (*localAPI, error) {
+// AcquireInstance takes the lock for socket or fails with
+// ErrAlreadyRunning when another process holds it.
+func AcquireInstance(socket string) (*Instance, error) {
+	if socket == "" {
+		return nil, errors.New("relaynode: the local socket path is empty")
+	}
 	if err := os.MkdirAll(filepath.Dir(socket), 0o755); err != nil { //nolint:gosec // the socket's directory is not secret; the socket is owner only
 		return nil, fmt.Errorf("relaynode: socket dir: %w", err)
 	}
@@ -75,21 +78,58 @@ func openLocal(ctx context.Context, socket string, status func() Status, stop fu
 	if err != nil {
 		return nil, fmt.Errorf("relaynode: %w", err)
 	}
-	if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
-		_ = lock.Close()
-		return nil, fmt.Errorf("relaynode: remove stale socket: %w", err)
+	return &Instance{socket: socket, lock: lock}, nil
+}
+
+// Socket is the path the instance was acquired for.
+func (i *Instance) Socket() string { return i.socket }
+
+// Close gives the lock back.
+func (i *Instance) Close() error {
+	if i == nil {
+		return nil
 	}
-	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "unix", socket)
+	return i.lock.Close()
+}
+
+// localAPI is the node's local control socket: status and stop, for
+// `thawr relay status` and `thawr relay down`. It has no authentication
+// of its own; the socket's access list is the authentication.
+type localAPI struct {
+	socket string
+	srv    *http.Server
+}
+
+// removeStaleSocket clears the way for a new socket at path. Only a
+// socket a dead node left behind is removed: anything else at that
+// path is somebody's file, and a path that cannot be inspected is not
+// known to be free.
+func removeStaleSocket(path string) error {
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		_ = lock.Close()
-		return nil, fmt.Errorf("relaynode: listen %s: %w", socket, err)
+		return fmt.Errorf("relaynode: inspect %s: %w", path, err)
 	}
-	// A socket that could not be restricted is not served.
-	if err := restrictSocket(socket); err != nil {
-		_ = ln.Close()
-		_ = lock.Close()
-		return nil, fmt.Errorf("relaynode: socket permissions: %w", err)
+	if fi.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("relaynode: %s exists and is not a socket; choose another --socket or remove it yourself", path)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("relaynode: remove stale socket: %w", err)
+	}
+	return nil
+}
+
+// openLocal starts serving the local API on the instance's socket. The
+// socket is restricted before it can take a connection.
+func openLocal(ctx context.Context, inst *Instance, status func() Status, stop func()) (*localAPI, error) {
+	if err := removeStaleSocket(inst.socket); err != nil {
+		return nil, err
+	}
+	ln, err := listenRestricted(ctx, inst.socket)
+	if err != nil {
+		return nil, err
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) {
@@ -98,20 +138,33 @@ func openLocal(ctx context.Context, socket string, status func() Status, stop fu
 	})
 	mux.HandleFunc("POST /down", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
+		// The answer is on the wire before the stop begins: stopping
+		// closes this connection, and the caller would read a stop that
+		// worked as one that failed.
+		_ = http.NewResponseController(w).Flush()
 		go stop()
 	})
-	l := &localAPI{lock: lock, ln: ln, srv: &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}}
+	l := &localAPI{socket: inst.socket, srv: &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}}
 	go func() { _ = l.srv.Serve(ln) }()
 	return l, nil
 }
 
-// Close stops serving, removes the socket and gives the lock back.
+// Close stops serving and removes the socket.
 func (l *localAPI) Close() {
 	if l == nil {
 		return
 	}
 	_ = l.srv.Close()
-	_ = l.lock.Close()
+	_ = os.Remove(l.socket)
+}
+
+// IsNotRunning reports whether err from a LocalClient call means that
+// nothing listens on the socket: the connection itself could not be
+// made. A node that was reached and did not answer in time is not
+// known to be absent.
+func IsNotRunning(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial" && !errors.Is(err, fs.ErrPermission)
 }
 
 // LocalClient talks to a running relay node over its socket.
