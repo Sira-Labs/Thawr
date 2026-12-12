@@ -100,6 +100,9 @@ func New(opts Options) (*Node, error) {
 	if abs, err := filepath.Abs(opts.StateDir); err == nil {
 		opts.StateDir = abs
 	}
+	if opts.Instance != nil && opts.Instance.StateDir() != opts.StateDir {
+		return nil, fmt.Errorf("relaynode: the instance lock is for %s, the node runs from %s", opts.Instance.StateDir(), opts.StateDir)
+	}
 	st, err := LoadState(opts.StateDir)
 	if err != nil {
 		return nil, err

@@ -121,7 +121,7 @@ and must be https://host:port; --listen is the local address behind it.`,
 			if err := relaynode.CheckNotRunning(socket); err != nil {
 				return relayRunError(err, socket)
 			}
-			inst, err := relaynode.AcquireInstance(socket)
+			inst, err := relaynode.AcquireInstance(socket, stateDir)
 			if err != nil {
 				return relayRunError(err, socket)
 			}
@@ -259,10 +259,11 @@ func relayDown(ctx context.Context, out io.Writer, socket, stateDir string, forg
 	if !forget {
 		return nil
 	}
-	// The lock is the proof that no node runs: one that still holds it
+	// The locks are the proof that no node runs, on this socket or
+	// from this state directory on another: one that still holds them
 	// has the secret in memory and would go on using a registration
 	// whose files are gone.
-	inst, err := acquireStoppedRelay(ctx, socket, wait)
+	inst, err := acquireStoppedRelay(ctx, socket, stateDir, wait)
 	if errors.Is(err, relaynode.ErrAlreadyRunning) {
 		return fmt.Errorf("%w; nothing was removed. Run `thawr relay down --forget` again once it has stopped", err)
 	}
@@ -286,14 +287,14 @@ func relayDown(ctx context.Context, out io.Writer, socket, stateDir string, forg
 	return err
 }
 
-// acquireStoppedRelay takes the lock of a relay that was asked to stop.
-// The node closes its socket a moment before it lets go of the lock, so
-// a lock that is still held is waited for, for as long as a stop may
-// take.
-func acquireStoppedRelay(ctx context.Context, socket string, wait time.Duration) (*relaynode.Instance, error) {
+// acquireStoppedRelay takes the locks of a relay that was asked to
+// stop. The node closes its socket a moment before it lets go of them,
+// so a lock that is still held is waited for, for as long as a stop
+// may take.
+func acquireStoppedRelay(ctx context.Context, socket, stateDir string, wait time.Duration) (*relaynode.Instance, error) {
 	deadline := time.Now().Add(wait)
 	for {
-		inst, err := relaynode.AcquireInstance(socket)
+		inst, err := relaynode.AcquireInstance(socket, stateDir)
 		if !errors.Is(err, relaynode.ErrAlreadyRunning) || time.Now().After(deadline) {
 			return inst, err
 		}
@@ -382,6 +383,7 @@ func printRelayStatus(w io.Writer, st relaynode.Status, asJSON bool, now time.Ti
 	rows := [][2]string{
 		{"Relay", fmt.Sprintf("%s (%s, version %s)", st.Name, st.RelayID, st.Version)},
 		{"Server", st.Server + "  " + link},
+		{"State", st.StateDir},
 		{"Public URL", st.PublicURL},
 		{"Listening", st.Listen},
 		{"Sessions", fmt.Sprintf("%d", st.Relay.Sessions)},

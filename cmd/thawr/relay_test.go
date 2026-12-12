@@ -113,7 +113,7 @@ func TestRelayStatusRender(t *testing.T) {
 		return out.String()
 	}
 	attached := render(relayStatusFixture(now))
-	for _, want := range []string{"riyadh-1 (rl_0123456789ab, version 0.2.0)", "vpn.example.com:443  attached for 1h", "(server 0.2.0)",
+	for _, want := range []string{"riyadh-1 (rl_0123456789ab, version 0.2.0)", "vpn.example.com:443  attached for 1h", "(server 0.2.0)", "State:",
 		"https://relay-riyadh.example.com:443", "[::]:443", "Sessions:", "1200 frames, 5.2 MB", "2 frames, 1 visibility violations"} {
 		if !strings.Contains(attached, want) {
 			t.Errorf("output lacks %q:\n%s", want, attached)
@@ -272,7 +272,7 @@ func TestRelayDownForget(t *testing.T) {
 
 	// A node that still holds the lock, though nothing answers, and
 	// does not let go of it.
-	held, err := relaynode.AcquireInstance(missing)
+	held, err := relaynode.AcquireInstance(missing, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,14 +280,26 @@ func TestRelayDownForget(t *testing.T) {
 	if code != 1 || err == nil || !strings.Contains(err.Error(), "nothing was removed") || !relayRegistered(t, dir) {
 		t.Errorf("forget while the lock is held: exit %d, registered=%v, %v", code, relayRegistered(t, dir), err)
 	}
+	// The same node, asked through a socket it does not serve: the
+	// state directory's lock keeps its registration.
+	elseSock := filepath.Join(t.TempDir(), "other.sock")
+	_, code, err = runRelay(t, "down", "--forget", "--wait", "300ms", "--socket", elseSock, "--state-dir", dir)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "nothing was removed") || !relayRegistered(t, dir) {
+		t.Errorf("forget through another socket while a node runs from the directory: exit %d, registered=%v, %v", code, relayRegistered(t, dir), err)
+	}
+	_ = held.Close()
 	// One that lets go a moment after its socket closed, as a stopping
 	// node does, is waited for.
+	spare := filepath.Join(t.TempDir(), "spare")
+	relayStateFixture(t, spare)
+	held, err = relaynode.AcquireInstance(missing, spare)
+	if err != nil {
+		t.Fatal(err)
+	}
 	go func() {
 		time.Sleep(300 * time.Millisecond)
 		_ = held.Close()
 	}()
-	spare := filepath.Join(t.TempDir(), "spare")
-	relayStateFixture(t, spare)
 	if out, code, err := runRelay(t, "down", "--forget", "--socket", missing, "--state-dir", spare); code != 0 || !strings.Contains(out, "forgot the registration") {
 		t.Errorf("forget while the node lets go of its lock: exit %d, %v\n%s", code, err, out)
 	}
@@ -356,7 +368,7 @@ func TestRelayUpUsage(t *testing.T) {
 	// Two first starts at once: the one that does not get the lock is
 	// refused before it spends its token or writes anything, though
 	// nothing answers on the socket yet.
-	held, err := relaynode.AcquireInstance(missing)
+	held, err := relaynode.AcquireInstance(missing, filepath.Join(t.TempDir(), "other-state"))
 	if err != nil {
 		t.Fatal(err)
 	}

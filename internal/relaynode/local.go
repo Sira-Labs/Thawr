@@ -54,21 +54,36 @@ func CheckNotRunning(socket string) error {
 }
 
 // Instance is this process's claim to be the one relay node on a local
-// socket: a lock file next to it, held until Close. Dialing the socket
-// tells whether a node already serves it, but two nodes starting
-// together both see nobody; the lock is what makes exactly one of them
-// the node. It is taken before anything is written, registration
-// included, and passed to the Node that serves the socket.
+// socket and in a state directory: a lock file next to the socket and
+// one next to the directory, held until Close. Dialing the socket tells
+// whether a node already serves it, but two nodes starting together
+// both see nobody; the socket lock makes exactly one of them the node.
+// The directory lock keeps a registration with the one node that runs
+// from it, whatever socket anyone else names: no second node registers
+// into it, and nobody removes it under a running node. Both are taken
+// before anything is written, registration included, and the Instance
+// is passed to the Node.
 type Instance struct {
-	socket string
-	lock   *flock.Lock
+	socket   string
+	stateDir string
+	lock     *flock.Lock
+	dirLock  *flock.Lock
 }
 
-// AcquireInstance takes the lock for socket or fails with
-// ErrAlreadyRunning when another process holds it.
-func AcquireInstance(socket string) (*Instance, error) {
+// AcquireInstance takes the locks for socket and stateDir, or fails
+// with ErrAlreadyRunning when another process holds one of them. The
+// directory's lock lies next to it, not in it: a start that is refused
+// leaves no state directory behind.
+func AcquireInstance(socket, stateDir string) (*Instance, error) {
 	if socket == "" {
 		return nil, errors.New("relaynode: the local socket path is empty")
+	}
+	if stateDir == "" {
+		return nil, errors.New("relaynode: the state directory path is empty")
+	}
+	stateDir, err := filepath.Abs(stateDir)
+	if err != nil {
+		return nil, fmt.Errorf("relaynode: state directory: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(socket), 0o755); err != nil { //nolint:gosec // the socket's directory is not secret; the socket is owner only
 		return nil, fmt.Errorf("relaynode: socket dir: %w", err)
@@ -80,18 +95,34 @@ func AcquireInstance(socket string) (*Instance, error) {
 	if err != nil {
 		return nil, fmt.Errorf("relaynode: %w", err)
 	}
-	return &Instance{socket: socket, lock: lock}, nil
+	if err := os.MkdirAll(filepath.Dir(stateDir), 0o755); err != nil { //nolint:gosec // the parent is not secret; the state directory is owner only
+		_ = lock.Close()
+		return nil, fmt.Errorf("relaynode: state directory parent: %w", err)
+	}
+	dirLock, err := flock.TryLock(stateDir + ".lock")
+	if err != nil {
+		_ = lock.Close()
+		if errors.Is(err, flock.ErrHeld) {
+			return nil, fmt.Errorf("%w from %s, on another socket", ErrAlreadyRunning, stateDir)
+		}
+		return nil, fmt.Errorf("relaynode: %w", err)
+	}
+	return &Instance{socket: socket, stateDir: stateDir, lock: lock, dirLock: dirLock}, nil
 }
 
 // Socket is the path the instance was acquired for.
 func (i *Instance) Socket() string { return i.socket }
 
-// Close gives the lock back.
+// StateDir is the state directory the instance was acquired for,
+// absolute.
+func (i *Instance) StateDir() string { return i.stateDir }
+
+// Close gives the locks back.
 func (i *Instance) Close() error {
 	if i == nil {
 		return nil
 	}
-	return i.lock.Close()
+	return errors.Join(i.dirLock.Close(), i.lock.Close())
 }
 
 // localAPI is the node's local control socket: status and stop, for

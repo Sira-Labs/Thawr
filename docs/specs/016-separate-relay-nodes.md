@@ -249,14 +249,17 @@ state. Which relay carries it is an attribute of the path.
   (`/var/run/thawr/relay.sock`, `--socket`, `THAWR_RELAY_SOCKET`) that
   only its owner may use (SYSTEM and Administrators on Windows), since
   `relay down` goes the same way. A lock file next to it makes one node
-  per host and socket; `relay up` takes it before it registers, so two
-  first starts cannot both spend a token. Exit 3 means nothing listens
+  per host and socket, and one next to the state directory makes one
+  node per registration, whatever socket is named; `relay up` takes
+  both before it registers, so two first starts cannot both spend a
+  token or write into the same directory. Exit 3 means nothing listens
   on the socket; a node that is there and does not answer is an error,
   not "not running".
 - `relay down` returns once the node has stopped. `--forget` removes
-  the registration only when no node holds the lock any more and the
-  node that was stopped ran from that state directory; an unconfirmed
-  stop removes nothing.
+  the registration only when no node holds the lock of the socket or
+  of the state directory any more; the stop it sends names the state
+  directory, and a node that runs from another one refuses it and
+  keeps running. An unconfirmed stop removes nothing.
 - A registered relay keeps the `--public-url` it registered with. A
   different one on a later `relay up` is refused with the way to
   change it (delete on the server, `relay down --forget`, register

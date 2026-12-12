@@ -423,7 +423,7 @@ func TestNodeWithServer(t *testing.T) {
 	if err := CheckNotRunning(socket); err != nil {
 		t.Fatalf("nobody runs yet: %v", err)
 	}
-	inst, err := AcquireInstance(socket)
+	inst, err := AcquireInstance(socket, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,9 +476,13 @@ func TestNodeWithServer(t *testing.T) {
 	if err := CheckNotRunning(socket); !errors.Is(err, ErrAlreadyRunning) {
 		t.Errorf("CheckNotRunning next to a running node: %v", err)
 	}
-	if second, err := AcquireInstance(socket); !errors.Is(err, ErrAlreadyRunning) {
+	if second, err := AcquireInstance(socket, filepath.Join(shortDir(t), "state")); !errors.Is(err, ErrAlreadyRunning) {
 		_ = second.Close()
 		t.Errorf("a second node on the same socket: %v", err)
+	}
+	if second, err := AcquireInstance(filepath.Join(shortDir(t), "other.sock"), dir); !errors.Is(err, ErrAlreadyRunning) {
+		_ = second.Close()
+		t.Errorf("a second node from the same state directory: %v", err)
 	}
 
 	aliceID, aliceKey := cp.device("alice-laptop")
@@ -543,7 +547,7 @@ func TestNodeWithServer(t *testing.T) {
 	if err := inst.Close(); err != nil {
 		t.Fatal(err)
 	}
-	again, err := AcquireInstance(socket)
+	again, err := AcquireInstance(socket, dir)
 	if err != nil {
 		t.Fatalf("the lock of a stopped node: %v", err)
 	}
@@ -563,7 +567,8 @@ func TestLocalSocketPath(t *testing.T) {
 	if err := os.WriteFile(file, []byte("keep me"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	inst, err := AcquireInstance(file)
+	state := filepath.Join(shortDir(t), "state")
+	inst, err := AcquireInstance(file, state)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -587,7 +592,7 @@ func TestLocalSocketPath(t *testing.T) {
 	if err := CheckNotRunning(socket); err != nil {
 		t.Fatalf("a dead socket counts as running: %v", err)
 	}
-	inst, err = AcquireInstance(socket)
+	inst, err = AcquireInstance(socket, state)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,7 +634,7 @@ func TestLocalSocketPath(t *testing.T) {
 		t.Error("down did not reach the node")
 	}
 
-	if _, err := AcquireInstance(""); err == nil {
+	if _, err := AcquireInstance("", state); err == nil {
 		t.Error("an empty socket path was accepted")
 	}
 }
@@ -716,7 +721,7 @@ func TestDownFromOtherStateDir(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	dir := shortDir(t)
-	inst, err := AcquireInstance(filepath.Join(dir, "relay.sock"))
+	inst, err := AcquireInstance(filepath.Join(dir, "relay.sock"), filepath.Join(dir, "state"))
 	if err != nil {
 		t.Fatal(err)
 	}
