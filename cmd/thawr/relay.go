@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -55,7 +56,10 @@ func registerRelayIfNeeded(ctx context.Context, logger *slog.Logger, f relayUpFl
 			}
 			return err
 		}
-		logger.Info("registered", "name", st.Name, "relay_id", st.RelayID, "server", st.Server, "public_url", st.PublicURL)
+		// The pinned fingerprint is part of the message: with
+		// --accept-fingerprint it is the only place the operator sees
+		// what was trusted.
+		logger.Info("registered", "name", st.Name, "relay_id", st.RelayID, "server", st.Server, "server_fingerprint", st.Fingerprint, "public_url", st.PublicURL)
 		return nil
 	case err != nil:
 		return err
@@ -99,21 +103,34 @@ everything falls back to.`,
 ` + "`thawr admin relay token`" + ` on the server) and --public-url register
 it; later starts need none of them. --public-url is what devices dial
 and must be https://host:port; --listen is the local address behind it.`,
-		Args: cobra.NoArgs,
+		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if upf.grace < 0 {
 				return &exitError{code: exitConfigError, err: errors.New("--server-grace must not be negative")}
 			}
+			// Without its socket a node could be neither seen nor
+			// stopped by `relay status` and `relay down`, nor found by
+			// a second `relay up`.
+			if socket == "" {
+				return &exitError{code: exitConfigError, err: errors.New("--socket must not be empty")}
+			}
 			// Before registration writes state: a running node must not
-			// have its files changed under it.
+			// have its files changed under it. Something that answers on
+			// the socket is one; the lock settles it for two that start
+			// together, and is held until this node is done.
 			if err := relaynode.CheckNotRunning(socket); err != nil {
 				return relayRunError(err, socket)
 			}
+			inst, err := relaynode.AcquireInstance(socket)
+			if err != nil {
+				return relayRunError(err, socket)
+			}
+			defer func() { _ = inst.Close() }()
 			logger := server.NewLogger(logConfig(upf.logLevel), cmd.ErrOrStderr())
 			if err := registerRelayIfNeeded(cmd.Context(), logger, upf, stateDir); err != nil {
 				return err
 			}
-			node, err := relaynode.New(relaynode.Options{StateDir: stateDir, Listen: upf.listen, Grace: upf.grace, Socket: socket,
+			node, err := relaynode.New(relaynode.Options{StateDir: stateDir, Listen: upf.listen, Grace: upf.grace, Instance: inst,
 				Version: version, Logger: logger})
 			if err != nil {
 				return err
@@ -135,41 +152,26 @@ and must be https://host:port; --listen is the local address behind it.`,
 	up.Flags().StringVar(&upf.logLevel, "log-level", "info", "debug, info, warn or error")
 	common(up)
 
-	var forget bool
+	var (
+		forget   bool
+		stopWait time.Duration
+	)
 	down := &cobra.Command{
 		Use:   "down",
 		Short: "Stop the running relay node; with --forget also remove its registration",
-		Args:  cobra.NoArgs,
+		Long: `Asks the running relay node to stop and waits until it has. With
+--forget the registration (relay.json, relay.secret) is removed as
+well, once no node runs on the socket: a node that could not be
+stopped, or one that runs from another state directory, keeps it.`,
+		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			err := relaynode.NewLocalClient(socket).Down(cmd.Context())
-			switch {
-			case errors.Is(err, fs.ErrPermission):
-				return relaySocketPermission(socket)
-			case err != nil && !forget:
-				return &exitError{code: exitNotRunning, err: fmt.Errorf("thawr relay is not running (%w)", err)}
-			case err == nil:
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "relay stopping; devices that used it continue over the server's relay"); err != nil {
-					return err
-				}
+			if stopWait < 0 {
+				return &exitError{code: exitConfigError, err: errors.New("--wait must not be negative")}
 			}
-			if !forget {
-				return nil
-			}
-			st, err := relaynode.LoadState(stateDir)
-			if errors.Is(err, relaynode.ErrNotRegistered) {
-				_, err := fmt.Fprintln(cmd.OutOrStdout(), "not registered")
-				return err
-			}
-			if err != nil {
-				return err
-			}
-			if err := relaynode.Forget(stateDir); err != nil {
-				return err
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "forgot the registration as %s; the server still lists the relay until an admin runs: thawr admin relay delete %s\n", st.Name, st.Name)
-			return err
+			return relayDown(cmd.Context(), cmd.OutOrStdout(), socket, stateDir, forget, stopWait)
 		},
 	}
+	down.Flags().DurationVar(&stopWait, "wait", relayStopWait, "how long to wait for the node to have stopped")
 	down.Flags().BoolVar(&forget, "forget", false, "remove relay.json and relay.secret (the TLS key stays, so a new registration keeps its fingerprint)")
 	common(down)
 
@@ -181,14 +183,18 @@ and must be https://host:port; --listen is the local address behind it.`,
 bytes and drops, and the grace period left while the server is away.
 Exit codes: 0 attached to the server, 1 running but the server is
 unreachable, 2 usage error, 3 relay not running.`,
-		Args: cobra.NoArgs,
+		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			st, err := relaynode.NewLocalClient(socket).Status(cmd.Context())
-			if errors.Is(err, fs.ErrPermission) {
+			switch {
+			case errors.Is(err, fs.ErrPermission):
 				return relaySocketPermission(socket)
-			}
-			if err != nil {
+			case relaynode.IsNotRunning(err):
 				return &exitError{code: exitNotRunning, err: fmt.Errorf("thawr relay is not running (%w); start it with `thawr relay up`", err)}
+			case err != nil:
+				// Reached, or half reached, and no answer: that is not
+				// "not running", and starting a second one is not the cure.
+				return fmt.Errorf("the relay on %s did not answer: %w", socket, err)
 			}
 			if err := printRelayStatus(cmd.OutOrStdout(), st, asJSON, time.Now()); err != nil {
 				return err
@@ -204,6 +210,120 @@ unreachable, 2 usage error, 3 relay not running.`,
 
 	cmd.AddCommand(up, down, status)
 	return cmd
+}
+
+// relayStopWait is the default of `relay down --wait`: how long the
+// command waits for the node to be gone after it accepted the request.
+const relayStopWait = 15 * time.Second
+
+// relayDown stops the node on socket and, with forget, removes the
+// registration in stateDir. Nothing is removed unless no node runs on
+// the socket any more, and none ran from another state directory.
+func relayDown(ctx context.Context, out io.Writer, socket, stateDir string, forget bool, wait time.Duration) error {
+	lc := relaynode.NewLocalClient(socket)
+	if forget {
+		// --socket and --state-dir are separate flags; a node that
+		// answers must be the one whose registration is to go.
+		st, err := lc.Status(ctx)
+		if err == nil && !sameDir(st.StateDir, stateDir) {
+			return &exitError{code: exitConfigError, err: fmt.Errorf("the relay on %s runs from %s, not from %s; nothing was stopped or removed. Pass the --state-dir that belongs to it", socket, st.StateDir, stateDir)}
+		}
+	}
+	err := lc.Down(ctx)
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return relaySocketPermission(socket)
+	case relaynode.IsNotRunning(err):
+		if !forget {
+			return &exitError{code: exitNotRunning, err: fmt.Errorf("thawr relay is not running (%w)", err)}
+		}
+	case err != nil:
+		return fmt.Errorf("the relay on %s did not confirm the stop; nothing was removed: %w", socket, err)
+	default:
+		if err := waitRelayStopped(ctx, socket, wait); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(out, "relay stopped; devices that used it continue over the server's relay"); err != nil {
+			return err
+		}
+	}
+	if !forget {
+		return nil
+	}
+	// The lock is the proof that no node runs: one that still holds it
+	// has the secret in memory and would go on using a registration
+	// whose files are gone.
+	inst, err := acquireStoppedRelay(ctx, socket, wait)
+	if errors.Is(err, relaynode.ErrAlreadyRunning) {
+		return fmt.Errorf("%w; nothing was removed. Run `thawr relay down --forget` again once it has stopped", err)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = inst.Close() }()
+	st, loadErr := relaynode.LoadState(stateDir)
+	removed, err := relaynode.Forget(stateDir)
+	if err != nil {
+		return err
+	}
+	switch {
+	case loadErr == nil:
+		_, err = fmt.Fprintf(out, "forgot the registration as %s; the server still lists the relay until an admin runs: thawr admin relay delete %s\n", st.Name, st.Name)
+	case removed:
+		_, err = fmt.Fprintln(out, "removed what was left of a registration")
+	default:
+		_, err = fmt.Fprintln(out, "not registered")
+	}
+	return err
+}
+
+// acquireStoppedRelay takes the lock of a relay that was asked to stop.
+// The node closes its socket a moment before it lets go of the lock, so
+// a lock that is still held is waited for, for as long as a stop may
+// take.
+func acquireStoppedRelay(ctx context.Context, socket string, wait time.Duration) (*relaynode.Instance, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		inst, err := relaynode.AcquireInstance(socket)
+		if !errors.Is(err, relaynode.ErrAlreadyRunning) || time.Now().After(deadline) {
+			return inst, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// sameDir reports whether two paths name the same directory, as far as
+// their spelling tells.
+func sameDir(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && filepath.Clean(absA) == filepath.Clean(absB)
+}
+
+// waitRelayStopped returns once nothing answers on socket any more.
+func waitRelayStopped(ctx context.Context, socket string, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for {
+		err := relaynode.CheckNotRunning(socket)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, relaynode.ErrAlreadyRunning) {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the relay accepted the stop but still answers on %s after %s", socket, wait)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // relayRunError maps what stops `relay up` before or while it runs to
