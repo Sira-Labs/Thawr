@@ -4,11 +4,16 @@ package relaynode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 )
+
+// isRefused reports whether a dial found a socket nobody listens on.
+func isRefused(err error) bool { return errors.Is(err, syscall.ECONNREFUSED) }
 
 // restrictDir takes group and other access off dir when it has any.
 func restrictDir(dir string) error {

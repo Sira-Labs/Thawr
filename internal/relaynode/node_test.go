@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http/httptest"
@@ -684,5 +685,26 @@ func TestNodeRunAgainAfterBindFailure(t *testing.T) {
 func TestNewNeedsRegistration(t *testing.T) {
 	if _, err := New(Options{StateDir: t.TempDir()}); !errors.Is(err, ErrNotRegistered) {
 		t.Errorf("unregistered node: %v", err)
+	}
+}
+
+// TestIsNotRunning: only a dial that found no listener says that no
+// node runs.
+func TestIsNotRunning(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := NewLocalClient(filepath.Join(shortDir(t), "missing.sock")).Status(ctx)
+	if !IsNotRunning(err) {
+		t.Errorf("a missing socket is not \"not running\": %v", err)
+	}
+	for name, err := range map[string]error{
+		"no descriptors left": &net.OpError{Op: "dial", Net: "unix", Err: errors.New("too many open files")},
+		"permission":          &net.OpError{Op: "dial", Net: "unix", Err: fs.ErrPermission},
+		"read":                &net.OpError{Op: "read", Net: "unix", Err: fs.ErrNotExist},
+		"none":                nil,
+	} {
+		if IsNotRunning(err) {
+			t.Errorf("%s counts as \"not running\"", name)
+		}
 	}
 }

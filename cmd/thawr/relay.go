@@ -224,8 +224,16 @@ func relayDown(ctx context.Context, out io.Writer, socket, stateDir string, forg
 	if forget {
 		// --socket and --state-dir are separate flags; a node that
 		// answers must be the one whose registration is to go.
+		// One that is there and does not say where it runs from is not
+		// known to be that node, and is left alone.
 		st, err := lc.Status(ctx)
-		if err == nil && !sameDir(st.StateDir, stateDir) {
+		switch {
+		case errors.Is(err, fs.ErrPermission):
+			return relaySocketPermission(socket)
+		case relaynode.IsNotRunning(err):
+		case err != nil:
+			return fmt.Errorf("the relay on %s did not say which state directory it runs from; nothing was stopped or removed: %w", socket, err)
+		case !sameDir(st.StateDir, stateDir):
 			return &exitError{code: exitConfigError, err: fmt.Errorf("the relay on %s runs from %s, not from %s; nothing was stopped or removed. Pass the --state-dir that belongs to it", socket, st.StateDir, stateDir)}
 		}
 	}

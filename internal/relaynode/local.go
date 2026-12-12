@@ -159,12 +159,16 @@ func (l *localAPI) Close() {
 }
 
 // IsNotRunning reports whether err from a LocalClient call means that
-// nothing listens on the socket: the connection itself could not be
-// made. A node that was reached and did not answer in time is not
-// known to be absent.
+// nothing listens on the socket: there is no socket, or the one that
+// is there refused the connection. Any other failure, also one of the
+// dial itself (no descriptors left, say) or of a node that was reached
+// and did not answer in time, leaves open whether a node runs.
 func IsNotRunning(err error) bool {
 	var op *net.OpError
-	return errors.As(err, &op) && op.Op == "dial" && !errors.Is(err, fs.ErrPermission)
+	if !errors.As(err, &op) || op.Op != "dial" {
+		return false
+	}
+	return errors.Is(err, fs.ErrNotExist) || isRefused(err)
 }
 
 // LocalClient talks to a running relay node over its socket.

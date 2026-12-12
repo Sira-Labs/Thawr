@@ -254,9 +254,18 @@ func TestRelayDownForget(t *testing.T) {
 		t.Errorf("forget with another node's socket: exit %d, %d stops, registered=%v, %v", code, elsewhere.downs.Load(), relayRegistered(t, dir), err)
 	}
 
-	// A node that does not confirm the stop keeps its registration.
 	own := relayStatusFixture(time.Now())
 	own.StateDir = dir
+
+	// A node that does not say where it runs from is not stopped.
+	mute := fakeRelayNode(t, own)
+	mute.brokenStatus = true
+	_, code, err = runRelay(t, "down", "--forget", "--socket", mute.sock, "--state-dir", dir)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "nothing was stopped or removed") || mute.downs.Load() != 0 || !relayRegistered(t, dir) {
+		t.Errorf("forget with a node that gives no status: exit %d, %d stops, registered=%v, %v", code, mute.downs.Load(), relayRegistered(t, dir), err)
+	}
+
+	// A node that does not confirm the stop keeps its registration.
 	stubborn := fakeRelayNode(t, own)
 	stubborn.refuseDown = true
 	_, code, err = runRelay(t, "down", "--forget", "--socket", stubborn.sock, "--state-dir", dir)
