@@ -127,6 +127,12 @@ func resolveDir(dir string) (string, error) {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
+	// A link whose target is missing has no name to lock yet, and the
+	// link's own name would stop being the directory's as soon as the
+	// target appears.
+	if fi, lerr := os.Lstat(abs); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("%s is a symbolic link to a directory that does not exist", abs)
+	}
 	parent := filepath.Dir(abs)
 	if parent == abs {
 		return abs, nil

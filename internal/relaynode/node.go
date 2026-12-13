@@ -100,8 +100,14 @@ func New(opts Options) (*Node, error) {
 	if abs, err := filepath.Abs(opts.StateDir); err == nil {
 		opts.StateDir = abs
 	}
-	if opts.Instance != nil && !sameDir(opts.Instance.StateDir(), opts.StateDir) {
-		return nil, fmt.Errorf("relaynode: the instance lock is for %s, the node runs from %s", opts.Instance.StateDir(), opts.StateDir)
+	if opts.Instance != nil {
+		if !sameDir(opts.Instance.StateDir(), opts.StateDir) {
+			return nil, fmt.Errorf("relaynode: the instance lock is for %s, the node runs from %s", opts.Instance.StateDir(), opts.StateDir)
+		}
+		// The directory the lock is for, not the name it was reached
+		// by: a link that is pointed elsewhere later must not make
+		// this node answer for another directory.
+		opts.StateDir = opts.Instance.StateDir()
 	}
 	st, err := LoadState(opts.StateDir)
 	if err != nil {

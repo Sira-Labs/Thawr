@@ -465,7 +465,7 @@ func TestNodeWithServer(t *testing.T) {
 	}
 	// The same over the local socket, which only its owner may use, and
 	// which makes this the one relay node on the host.
-	if st, err := local.Status(ctx); err != nil || st.Name != "riyadh-1" || st.Version != "0.2.0" || !st.Link.Attached || st.Link.Since == nil || st.Listen != node.Addr() || st.StateDir != dir {
+	if st, err := local.Status(ctx); err != nil || st.Name != "riyadh-1" || st.Version != "0.2.0" || !st.Link.Attached || st.Link.Since == nil || st.Listen != node.Addr() || st.StateDir != inst.StateDir() {
 		t.Errorf("status over the socket: %+v %v", st, err)
 	}
 	if runtime.GOOS != "windows" {
@@ -641,6 +641,12 @@ func TestLocalSocketPath(t *testing.T) {
 		t.Error("down did not reach the node")
 	}
 
+	if dangling := filepath.Join(dir, "dangling"); os.Symlink(filepath.Join(dir, "nowhere"), dangling) == nil {
+		if held, err := AcquireInstance(filepath.Join(dir, "spare.sock"), dangling); err == nil {
+			_ = held.Close()
+			t.Error("a link to a missing directory was locked under the link's name")
+		}
+	}
 	if _, err := AcquireInstance("", state); err == nil {
 		t.Error("an empty socket path was accepted")
 	}
