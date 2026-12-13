@@ -48,6 +48,7 @@ thawr relay up --server https://vpn.example.com --token <token> \
       --public-url https://relay-riyadh.example.com:443 [--listen :443] \
       [--state-dir /var/lib/thawr-relay]
 thawr relay status [--json]
+thawr relay down [--forget] [--wait 15s]                   # stop and wait; --forget removes the registration
 thawr relay install | uninstall | start | stop             # service, as for the client
 thawr admin relay list | show <name> | delete <name>
 ```
@@ -244,7 +245,25 @@ state. Which relay carries it is an attribute of the path.
   role). The admin UI gets a "Relays" table under the peers table.
 - `relay status`: server reachable or not, sessions, frames, bytes,
   drops, grace period remaining when the server is away. Exit codes as
-  for `client status`.
+  for `client status`. It talks to the running node over a local socket
+  (`/var/run/thawr/relay.sock`, `--socket`, `THAWR_RELAY_SOCKET`) that
+  only its owner may use (SYSTEM and Administrators on Windows), since
+  `relay down` goes the same way. A lock file next to it makes one node
+  per host and socket, and one next to the state directory makes one
+  node per registration, whatever socket is named; `relay up` takes
+  both before it registers, so two first starts cannot both spend a
+  token or write into the same directory. Exit 3 means nothing listens
+  on the socket; a node that is there and does not answer is an error,
+  not "not running".
+- `relay down` returns once the node has stopped. `--forget` removes
+  the registration only when no node holds the lock of the socket or
+  of the state directory any more; the stop it sends names the state
+  directory, and a node that runs from another one refuses it and
+  keeps running. An unconfirmed stop removes nothing.
+- A registered relay keeps the `--public-url` it registered with. A
+  different one on a later `relay up` is refused with the way to
+  change it (delete on the server, `relay down --forget`, register
+  again): the server would go on advertising the old URL.
 - Metrics (spec 014): `thawr_relay_nodes{state="online|offline"}` and
   the existing relay counters with a `relay` label holding the relay
   id or `server`; never a peer key or a name.

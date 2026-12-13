@@ -85,6 +85,18 @@ when one exists, and GitHub's generated notes otherwise.
   then closes them. The server now answers a relay's `hello` with
   `attached`, and a relay's `closed` report names the admission it
   covers, so a device that came back in the meantime stays tracked.
+- `thawr relay up | status | down` (spec 016): a standalone relay node
+  from the same binary. `relay up --server … --token … --fingerprint
+  sha256:… --public-url https://host:port` registers the host with a
+  token from `thawr admin relay token` and runs the node; later starts
+  need no flags. Without `--fingerprint` the command shows the
+  server's and stops, as `client up` does, so it can be compared with
+  the one the server printed. `relay status [--json]` shows the server
+  connection, sessions, frames, bytes, drops and the grace period
+  left, and exits 0 attached, 1 server unreachable, 2 usage, 3 not
+  running. `relay down` stops it and waits until it has; `--forget`
+  then removes the registration. Clients do not use relay nodes yet,
+  and `relay install` follows.
 
 - Admin UI: a "Relays" table under the peers table lists the
   registered relay nodes with URL, online or offline since, sessions,

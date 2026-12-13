@@ -114,17 +114,26 @@ func SaveSecret(dir, secret string) error {
 	return writeSecret(dir, SecretFile, []byte(secret+"\n"))
 }
 
-// Forget removes the registration so the node can register again. The
-// TLS key and certificate stay: a node that registers again keeps its
-// fingerprint.
-func Forget(dir string) error {
-	var errs []error
+// Forget removes the registration so the node can register again, and
+// reports whether there was anything to remove. The TLS key and
+// certificate stay: a node that registers again keeps its fingerprint.
+// It can be repeated: a call that removed one file and failed on the
+// other is finished by the next.
+func Forget(dir string) (bool, error) {
+	var (
+		errs    []error
+		removed bool
+	)
 	for _, name := range []string{StateFile, SecretFile} {
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		err := os.Remove(filepath.Join(dir, name))
+		switch {
+		case err == nil:
+			removed = true
+		case !errors.Is(err, os.ErrNotExist):
 			errs = append(errs, fmt.Errorf("relaynode: remove %s: %w", name, err))
 		}
 	}
-	return errors.Join(errs...)
+	return removed, errors.Join(errs...)
 }
 
 // secureDir makes dir, creating it when needed, a place only its owner

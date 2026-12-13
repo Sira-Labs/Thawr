@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -301,7 +302,7 @@ func TestLinkAdmit(t *testing.T) {
 	}
 	s.directives <- &thawrv1.RelayDirective{Directive: &thawrv1.RelayDirective_Attached{Attached: &thawrv1.RelayAttached{ServerVersion: "9.9.9"}}}
 	e.eventually("attached", func() bool { return e.link.Status().Attached })
-	if st := e.link.Status(); st.ServerVersion != "9.9.9" || !st.Since.Equal(e.clock()) || st.GraceLeft != 0 {
+	if st := e.link.Status(); st.ServerVersion != "9.9.9" || st.Since == nil || !st.Since.Equal(e.clock()) || st.GraceLeft != 0 || st.GraceLeftSeconds != 0 {
 		t.Errorf("status after attaching: %+v", st)
 	}
 
@@ -473,7 +474,7 @@ func TestServerGrace(t *testing.T) {
 	if _, err := e.link.Admit(ctx, make([]byte, relay.TicketLen)); !errors.Is(err, ErrServerAway) {
 		t.Errorf("admission without the server: %v", err)
 	}
-	if st := e.link.Status(); st.Attached || st.GraceLeft != grace {
+	if st := e.link.Status(); st.Attached || st.GraceLeft != grace || st.GraceLeftSeconds != 300 {
 		t.Errorf("status right after the loss: %+v", st)
 	}
 
@@ -482,7 +483,7 @@ func TestServerGrace(t *testing.T) {
 	if !e.vis.Known(alice) {
 		t.Fatal("the session was closed inside the grace period")
 	}
-	if st := e.link.Status(); st.GraceLeft != time.Second {
+	if st := e.link.Status(); st.GraceLeft != time.Second || st.GraceLeftSeconds != 1 {
 		t.Errorf("grace left: %s", st.GraceLeft)
 	}
 	e.advance(time.Second)
@@ -522,6 +523,25 @@ func TestServerGrace(t *testing.T) {
 	}
 }
 
+// TestGraceLeftSecondsRoundsUp: the seconds on the wire are the grace
+// period rounded up, also for the longest period a duration holds.
+func TestGraceLeftSecondsRoundsUp(t *testing.T) {
+	for grace, want := range map[time.Duration]int64{
+		time.Minute:                      60,
+		1500 * time.Millisecond:          2,
+		time.Duration(math.MaxInt64):     math.MaxInt64/int64(time.Second) + 1,
+		90*time.Second + time.Nanosecond: 91,
+	} {
+		e := newLinkEnv(t, grace, nil)
+		s, done := e.attach(t.Context())
+		s.fail <- io.EOF
+		<-done
+		if st := e.link.Status(); st.GraceLeftSeconds != want || st.GraceLeft != grace {
+			t.Errorf("grace %s: %d seconds left, want %d", grace, st.GraceLeftSeconds, want)
+		}
+	}
+}
+
 // TestServerGraceZero: with --server-grace 0 the sessions end with the
 // stream. A stream the server never took changes nothing.
 func TestServerGraceZero(t *testing.T) {
@@ -537,7 +557,7 @@ func TestServerGraceZero(t *testing.T) {
 	if e.vis.Known(alice) {
 		t.Error("the session outlived the server without a grace period")
 	}
-	if st := e.link.Status(); st.Attached || st.GraceLeft != 0 || st.Since.IsZero() {
+	if st := e.link.Status(); st.Attached || st.GraceLeft != 0 || st.Since == nil {
 		t.Errorf("status: %+v", st)
 	}
 	before := e.sessions.log()

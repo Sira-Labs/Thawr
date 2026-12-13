@@ -27,7 +27,7 @@ func newRootCmdWithDeps(stdout, stderr io.Writer, deps cliDeps) *cobra.Command {
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return &exitError{code: exitConfigError, err: err}
 	})
-	root.AddCommand(newServerCmd(deps), newClientCmd(deps), newAdminCmd(), newVersionCmd())
+	root.AddCommand(newServerCmd(deps), newClientCmd(deps), newRelayCmd(), newAdminCmd(), newVersionCmd())
 	return root
 }
 

@@ -83,7 +83,24 @@ func TestInstallSystemd(t *testing.T) {
 	}
 	waitActive(t, ctx, "thawr-server")
 	socket := filepath.Join(dir, "admin.sock")
-	waitFor(t, 15*time.Second, "admin socket", func() bool { _, err := os.Stat(socket); return err == nil })
+	// A unit that is active but never opens its socket says why only in
+	// the journal; without it a failure here cannot be told from a slow
+	// runner.
+	socketDeadline := time.Now().Add(15 * time.Second)
+	for {
+		if _, err := os.Stat(socket); err == nil {
+			break
+		}
+		if time.Now().After(socketDeadline) {
+			// systemctl status exits non-zero for a unit that is not
+			// running, and its output is still what is wanted; an
+			// error with no output says why there is none.
+			journal, jerr := exec.CommandContext(ctx, "journalctl", "-u", "thawr-server", "-n", "60", "--no-pager").CombinedOutput()
+			state, serr := exec.CommandContext(ctx, "systemctl", "status", "thawr-server", "--no-pager").CombinedOutput()
+			t.Fatalf("admin socket: not within 15s\nsystemctl status (%v):\n%s\njournalctl (%v):\n%s", serr, state, jerr, journal)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
 	if st := getStatus(t, socket); st["peer_count"] != float64(0) {
 		t.Errorf("status: %v", st)
 	}
