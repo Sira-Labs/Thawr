@@ -66,8 +66,13 @@ func TestSystemdUnitRender(t *testing.T) {
 	// A service that shares a host with another has its own directory
 	// under /run; systemd removes it when the service stops.
 	relay := Service{Name: "thawr-relay", Exec: "/bin/x", RuntimeDirectory: "thawr-relay"}
-	if unit := RenderSystemdUnit(relay); !strings.Contains(unit, "\nRuntimeDirectory=thawr-relay\n") || strings.Contains(unit, "RuntimeDirectory=thawr\n") {
+	if unit := RenderSystemdUnit(relay); !strings.Contains(unit, "\nRuntimeDirectory=thawr-relay\n") || strings.Contains(unit, "RuntimeDirectory=thawr\n") ||
+		strings.Contains(unit, "RuntimeDirectoryPreserve") {
 		t.Errorf("runtime directory:\n%s", unit)
+	}
+	relay.KeepRuntimeDirectory = true
+	if unit := RenderSystemdUnit(relay); !strings.Contains(unit, "\nRuntimeDirectory=thawr-relay\nRuntimeDirectoryPreserve=yes\n") {
+		t.Errorf("kept runtime directory:\n%s", unit)
 	}
 	if err := relay.validate(); err != nil {
 		t.Errorf("a named runtime directory: %v", err)

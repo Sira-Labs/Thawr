@@ -253,7 +253,7 @@ state. Which relay carries it is an attribute of the path.
   service's runtime directory when the service stops, and a client on
   the same host must not take the relay's socket and lock with it. A
   lock file next to the socket makes one node per host and socket, and
-  one in the state directory (`relay.lock`) makes one node per
+  one in the state directory (`lock`) makes one node per
   registration, whatever socket is named; `relay up` takes both before
   it registers, so two first starts cannot both spend a token or write
   into the same directory. Exit 3 means nothing listens
@@ -271,7 +271,10 @@ state. Which relay carries it is an attribute of the path.
   `--log-level` and therefore holds neither the token nor the server.
   A relay that is already registered is installed as it is. An
   installed service takes no new settings: `relay uninstall` first.
-  The systemd unit is the client's with `RuntimeDirectory=thawr-relay`;
+  The systemd unit is the client's with `RuntimeDirectory=thawr-relay`
+  and `RuntimeDirectoryPreserve=yes`: a service start that fails
+  because a foreground node holds the socket must not remove that
+  node's socket and lock with the directory;
   it runs as root like the others, which a relay needs only for a
   port below 1024 and its 0600 state (narrowing it is left for later).
   `relay start` and `relay stop` drive the service; `relay start`

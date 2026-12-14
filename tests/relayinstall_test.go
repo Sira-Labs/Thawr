@@ -114,8 +114,8 @@ func TestRelayInstallSystemd(t *testing.T) {
 			t.Errorf("relay unit contains %q", redact(bad))
 		}
 	}
-	if !strings.Contains(string(data), "RuntimeDirectory=thawr-relay\n") {
-		t.Errorf("relay unit shares a runtime directory:\n%s", data)
+	if !strings.Contains(string(data), "RuntimeDirectory=thawr-relay\nRuntimeDirectoryPreserve=yes\n") {
+		t.Errorf("relay unit's runtime directory:\n%s", data)
 	}
 	waitActive(t, ctx, unit)
 	waitFor(t, 30*time.Second, "relay attached", attached)

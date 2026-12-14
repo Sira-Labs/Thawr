@@ -71,7 +71,7 @@ func TestRelayInstallRegistersBeforeWritingUnit(t *testing.T) {
 	if s.Name != serviceRelay || s.Exec != exe || !reflect.DeepEqual(s.Args, want) {
 		t.Errorf("service %+v", s)
 	}
-	if s.RuntimeDirectory != "thawr-relay" || !reflect.DeepEqual(s.ReadWritePaths, []string{stateDir, filepath.Dir(socket)}) || s.Reload {
+	if s.RuntimeDirectory != "thawr-relay" || !s.KeepRuntimeDirectory || !reflect.DeepEqual(s.ReadWritePaths, []string{stateDir, filepath.Dir(socket)}) || s.Reload {
 		t.Errorf("service sandbox: %+v", s)
 	}
 	for _, word := range s.Args {

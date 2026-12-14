@@ -151,6 +151,9 @@ func RenderSystemdUnit(s Service) string {
 		runtimeDir = "thawr"
 	}
 	fmt.Fprintf(&b, "Restart=on-failure\nRestartSec=2\nRuntimeDirectory=%s\n", runtimeDir)
+	if s.KeepRuntimeDirectory {
+		b.WriteString("RuntimeDirectoryPreserve=yes\n")
+	}
 	b.WriteString("NoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\n")
 	if len(s.ReadWritePaths) > 0 {
 		quoted := make([]string, 0, len(s.ReadWritePaths))

@@ -643,6 +643,17 @@ func TestLocalSocketPath(t *testing.T) {
 		t.Error("down did not reach the node")
 	}
 
+	// A socket in the state directory, whatever its name, does not
+	// find the directory's lock where its own belongs.
+	own := filepath.Join(shortDir(t), "state")
+	for _, name := range []string{"relay", "relay.sock"} {
+		inside, err := AcquireInstance(filepath.Join(own, name), own)
+		if err != nil {
+			t.Errorf("a socket named %s in the state directory: %v", name, err)
+			continue
+		}
+		_ = inside.Close()
+	}
 	if dangling := filepath.Join(dir, "dangling"); os.Symlink(filepath.Join(dir, "nowhere"), dangling) == nil {
 		if held, err := AcquireInstance(filepath.Join(dir, "spare.sock"), dangling); err == nil {
 			_ = held.Close()

@@ -1076,7 +1076,7 @@ tree that followed. One commit each, highest severity first.
         registration could be forgotten, or registered over, through
         another `--socket` (review of #78).
       - S8-3c2: the state directory's lock moved into the directory
-        (`relay.lock`; it lay beside it as `<dir>.lock`). The systemd
+        (`lock`; it lay beside it as `<dir>.lock`). The systemd
         unit mounts everything but the service's own directories
         read-only, so a lock in `/var/lib` could not be taken by the
         service. A refused start still leaves no directory: what a
@@ -1088,6 +1088,17 @@ tree that followed. One commit each, highest severity first.
         when the unit stops; a client service stopping beside a relay
         would have removed the relay's socket and, worse, its lock
         file, after which a second node could start.
+      - S8-3c2: the relay unit keeps its runtime directory when it
+        stops (`RuntimeDirectoryPreserve=yes`). A service start that
+        loses to a foreground `relay up` on the same socket would
+        otherwise remove that node's socket and lock file and then
+        restart every two seconds (review of #80).
+      - S8-3c2: the state directory's lock is named `lock`, without
+        the `.lock` ending a socket's lock has, so a socket placed in
+        the state directory cannot collide with it; and registering,
+        forgetting and purging use the directory the lock is held for
+        (`Instance.StateDir`), not the path as given, which a link
+        could have turned elsewhere meanwhile (review of #80).
       - S8-3c2: `relay install` registers under the node's locks and
         gives them back before the service starts, so the unit never
         sees the token and no foreground node can start from the

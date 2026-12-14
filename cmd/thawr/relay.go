@@ -168,10 +168,12 @@ and must be https://host:port; --listen is the local address behind it.`,
 			}
 			defer func() { _ = inst.Close() }()
 			logger := server.NewLogger(logConfig(upf.logLevel), cmd.ErrOrStderr())
-			if err := registerRelayIfNeeded(cmd.Context(), deps, logger, upf, stateDir); err != nil {
+			// From here on the directory is the one the lock is held
+			// for, whatever the path given leads to by now.
+			if err := registerRelayIfNeeded(cmd.Context(), deps, logger, upf, inst.StateDir()); err != nil {
 				return err
 			}
-			node, err := relaynode.New(relaynode.Options{StateDir: stateDir, Listen: upf.listen, Grace: upf.grace, Instance: inst,
+			node, err := relaynode.New(relaynode.Options{StateDir: inst.StateDir(), Listen: upf.listen, Grace: upf.grace, Instance: inst,
 				Version: version, Logger: logger})
 			if err != nil {
 				return err
@@ -304,8 +306,9 @@ func relayDown(ctx context.Context, out io.Writer, socket, stateDir string, forg
 		return err
 	}
 	defer func() { _ = inst.Close() }()
-	st, loadErr := relaynode.LoadState(stateDir)
-	removed, err := relaynode.Forget(stateDir)
+	// The directory the lock is held for, not the path as given.
+	st, loadErr := relaynode.LoadState(inst.StateDir())
+	removed, err := relaynode.Forget(inst.StateDir())
 	if err != nil {
 		return err
 	}

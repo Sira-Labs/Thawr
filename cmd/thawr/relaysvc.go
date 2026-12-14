@@ -20,7 +20,8 @@ import (
 // relayRuntimeDir is the relay service's directory under /run. It is
 // the relay's own: systemd removes a runtime directory when its
 // service stops, and a client on the same host must not take the
-// relay's socket and lock with it, nor the relay the client's.
+// relay's socket and lock with it. The relay's unit keeps its
+// directory when it stops, for a foreground node that may be using it.
 const relayRuntimeDir = "thawr-relay"
 
 // relayInstalledFlags are the install flags an installed relay service
@@ -139,6 +140,10 @@ written, which therefore never contains it. Requires root.`,
 					"--server-grace", upf.grace.String(), "--log-level", upf.logLevel},
 				ReadWritePaths:   uniquePaths(stateDir, filepath.Dir(socket)),
 				RuntimeDirectory: relayRuntimeDir,
+				// A start that fails because a foreground node holds
+				// the socket must not take that node's socket and lock
+				// away with the directory.
+				KeepRuntimeDirectory: true,
 			}, f.noStart)
 		},
 	}
@@ -160,7 +165,8 @@ func registerForService(cmd *cobra.Command, deps cliDeps, upf relayUpFlags, stat
 	}
 	defer func() { _ = inst.Close() }()
 	logger := server.NewLogger(logConfig(upf.logLevel), cmd.ErrOrStderr())
-	return registerRelayIfNeeded(cmd.Context(), deps, logger, upf, stateDir)
+	// The directory the locks are held for, not the path as given.
+	return registerRelayIfNeeded(cmd.Context(), deps, logger, upf, inst.StateDir())
 }
 
 func newRelayUninstallCmd(deps cliDeps) *cobra.Command {
@@ -219,7 +225,7 @@ func purgeRelay(ctx context.Context, socket, stateDir string, wait time.Duration
 		return err
 	}
 	defer func() { _ = inst.Close() }()
-	_, err = relaynode.Purge(stateDir)
+	_, err = relaynode.Purge(inst.StateDir())
 	return err
 }
 

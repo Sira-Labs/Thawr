@@ -43,6 +43,11 @@ type Service struct {
 	// Two services that can run on one host must not share one: the
 	// one that stops would take the other's socket with it.
 	RuntimeDirectory string
+	// KeepRuntimeDirectory leaves the runtime directory in place when
+	// the service stops or fails to start. A service whose command can
+	// also run in the foreground from the same directory needs it: the
+	// unit's stop would remove the foreground process's files.
+	KeepRuntimeDirectory bool
 }
 
 // Manager registers, starts, stops and removes services.

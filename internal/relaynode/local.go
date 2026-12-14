@@ -56,8 +56,10 @@ func CheckNotRunning(socket string) error {
 	return fmt.Errorf("%w on %s", ErrAlreadyRunning, socket)
 }
 
-// LockFile is the name of the lock in a state directory.
-const LockFile = "relay.lock"
+// LockFile is the name of the lock in a state directory. It does not
+// end in ".lock", which is what a socket's lock ends in: a socket put
+// into the state directory cannot have this file as its lock.
+const LockFile = "lock"
 
 // Instance is this process's claim to be the one relay node on a local
 // socket and in a state directory: a lock file next to the socket and
