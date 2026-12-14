@@ -62,7 +62,13 @@ func TestRelayInstallRegistersBeforeWritingUnit(t *testing.T) {
 	}
 	s := env.mgr.installed[0]
 	want := []string{"relay", "up", "--state-dir", stateDir, "--socket", socket, "--listen", ":8443", "--server-grace", "1m30s", "--log-level", "info"}
-	if s.Name != serviceRelay || s.Exec != env.exe || !reflect.DeepEqual(s.Args, want) {
+	// The binary is named with links resolved, which on Windows also
+	// turns an 8.3 short name into the long one.
+	exe, err := filepath.EvalSymlinks(env.exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Name != serviceRelay || s.Exec != exe || !reflect.DeepEqual(s.Args, want) {
 		t.Errorf("service %+v", s)
 	}
 	if s.RuntimeDirectory != "thawr-relay" || !reflect.DeepEqual(s.ReadWritePaths, []string{stateDir, filepath.Dir(socket)}) || s.Reload {

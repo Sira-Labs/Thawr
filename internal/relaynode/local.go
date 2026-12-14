@@ -90,8 +90,11 @@ func AcquireInstance(socket, stateDir string) (*Instance, error) {
 	if stateDir == "" {
 		return nil, errors.New("relaynode: the state directory path is empty")
 	}
-	// Before anything is created: a link to nowhere is refused here.
-	if _, err := resolveDir(stateDir); err != nil {
+	// Before anything is created: a link to nowhere is refused here,
+	// and a link to a directory is followed, so that what is secured
+	// and locked below is the directory and not the link.
+	stateDir, err := resolveDir(stateDir)
+	if err != nil {
 		return nil, fmt.Errorf("relaynode: state directory: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(socket), 0o755); err != nil { //nolint:gosec // the socket's directory is not secret; the socket is owner only
@@ -107,12 +110,6 @@ func AcquireInstance(socket, stateDir string) (*Instance, error) {
 	if err := secureDir(stateDir); err != nil {
 		_ = lock.Close()
 		return nil, err
-	}
-	// Now that it exists, its one name.
-	stateDir, err = resolveDir(stateDir)
-	if err != nil {
-		_ = lock.Close()
-		return nil, fmt.Errorf("relaynode: state directory: %w", err)
 	}
 	dirLock, err := flock.TryLock(filepath.Join(stateDir, LockFile))
 	if err != nil {
