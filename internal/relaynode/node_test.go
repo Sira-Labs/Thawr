@@ -545,9 +545,11 @@ func TestNodeWithServer(t *testing.T) {
 		t.Error("a session outlived the node")
 	}
 	eventually(t, "the socket free again", func() bool { return CheckNotRunning(socket) == nil })
-	if _, err := os.Lstat(socket); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the stopped node left its socket behind: %v", err)
-	}
+	// The node stops listening a moment before it removes the socket.
+	eventually(t, "the stopped node removing its socket", func() bool {
+		_, err := os.Lstat(socket)
+		return errors.Is(err, os.ErrNotExist)
+	})
 	if _, err := local.Status(ctx); !IsNotRunning(err) {
 		t.Errorf("status of a stopped node is not \"not running\": %v", err)
 	}
