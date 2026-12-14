@@ -22,7 +22,7 @@ func installConfig(dir string) string {
 }
 
 // requireSystemd skips unless this host runs systemd as PID 1 with root
-// and neither thawr service is installed already.
+// and no thawr service is installed already.
 func requireSystemd(t *testing.T) {
 	t.Helper()
 	requireNetns(t)
@@ -32,7 +32,7 @@ func requireSystemd(t *testing.T) {
 	if _, err := os.Stat("/run/systemd/system"); err != nil {
 		t.Skip("systemd is not PID 1 here")
 	}
-	for _, unit := range []string{"thawr-server", "thawr-client"} {
+	for _, unit := range []string{"thawr-server", "thawr-client", "thawr-relay"} {
 		if _, err := os.Stat("/etc/systemd/system/" + unit + ".service"); err == nil {
 			t.Skipf("%s is installed on this host; not touching it", unit)
 		}

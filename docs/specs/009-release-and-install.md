@@ -121,7 +121,10 @@ type Service struct {
   the client interface need `CAP_NET_ADMIN`) with `Restart=on-failure`,
   `RestartSec=2`, `NoNewPrivileges=yes`, `ProtectSystem=strict`,
   `ProtectHome=yes`, `ReadWritePaths=` for the data or state directory
-  and `/var/run/thawr`, `LimitNOFILE=65536`. Output goes to the
+  and `/var/run/thawr`, `LimitNOFILE=65536`. `RuntimeDirectory=` is
+  `thawr` for the server and the client, which never share a host, and
+  `thawr-relay` for the relay service of spec 016, which may sit beside
+  a client: systemd removes the directory when its service stops. Output goes to the
   journal. The server unit adds `ExecReload=/bin/kill -HUP $MAINPID`
   (policy reload from 006).
 - macOS (`svc_darwin.go`): plists at

@@ -759,7 +759,7 @@ func TestDownFromOtherStateDir(t *testing.T) {
 	}
 	// Another name for the node's directory is its directory.
 	name := home
-	if err := os.Mkdir(home, 0o700); err != nil {
+	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if alias := filepath.Join(dir, "alias"); os.Symlink(home, alias) == nil {

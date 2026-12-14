@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sira-labs/thawr/internal/client"
+	"github.com/sira-labs/thawr/internal/relaynode"
 	"github.com/sira-labs/thawr/internal/svc"
 )
 
@@ -91,6 +92,15 @@ func newInstallEnv(t *testing.T) *installEnv {
 			return st, client.SaveState(o.StateDir, st)
 		},
 		mkdirAll: func(dir string, _ os.FileMode) error { env.dirs = append(env.dirs, dir); return nil },
+		registerRelay: func(_ context.Context, o relaynode.RegisterOptions) (relaynode.State, error) {
+			env.calls = append(env.calls, "register "+o.Server)
+			st := relaynode.State{Server: "vpn.example.com:443", Fingerprint: "sha256:" + strings.Repeat("ab", 32), RelayID: "rl_1", Name: "riyadh-1",
+				PublicURL: o.PublicURL}
+			if err := relaynode.SaveState(o.StateDir, st); err != nil {
+				return st, err
+			}
+			return st, relaynode.SaveSecret(o.StateDir, "generated-"+filepath.Base(o.StateDir))
+		},
 	}
 	return env
 }

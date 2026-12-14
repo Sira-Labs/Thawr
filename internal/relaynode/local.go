@@ -25,7 +25,10 @@ const EnvSocket = "THAWR_RELAY_SOCKET"
 var ErrAlreadyRunning = errors.New("relaynode: a relay node is already running")
 
 // DefaultSocket is the local control socket of `thawr relay`, unless
-// THAWR_RELAY_SOCKET is set.
+// THAWR_RELAY_SOCKET is set. On Unix it has a directory of its own
+// under /var/run, not the client's and the server's: systemd removes a
+// service's runtime directory when the service stops, and a client
+// that stops must not take the relay's socket and lock with it.
 func DefaultSocket() string {
 	if s := os.Getenv(EnvSocket); s != "" {
 		return s
@@ -33,7 +36,7 @@ func DefaultSocket() string {
 	if runtime.GOOS == "windows" {
 		return filepath.Join(DefaultDir(), "relay.sock")
 	}
-	return "/var/run/thawr/relay.sock"
+	return "/var/run/thawr-relay/relay.sock"
 }
 
 // CheckNotRunning fails with ErrAlreadyRunning when something answers
@@ -53,9 +56,12 @@ func CheckNotRunning(socket string) error {
 	return fmt.Errorf("%w on %s", ErrAlreadyRunning, socket)
 }
 
+// LockFile is the name of the lock in a state directory.
+const LockFile = "relay.lock"
+
 // Instance is this process's claim to be the one relay node on a local
 // socket and in a state directory: a lock file next to the socket and
-// one next to the directory, held until Close. Dialing the socket tells
+// one in the directory, held until Close. Dialing the socket tells
 // whether a node already serves it, but two nodes starting together
 // both see nobody; the socket lock makes exactly one of them the node.
 // The directory lock keeps a registration with the one node that runs
@@ -72,8 +78,11 @@ type Instance struct {
 
 // AcquireInstance takes the locks for socket and stateDir, or fails
 // with ErrAlreadyRunning when another process holds one of them. The
-// directory's lock lies next to it, not in it: a start that is refused
-// leaves no state directory behind.
+// socket's lock comes first and the state directory is created, owner
+// only, after it: a start that loses on the socket leaves no directory
+// behind. The directory's lock lies in the directory, where a service
+// that may write nowhere else can still take it, and where every name
+// of the directory finds the same file.
 func AcquireInstance(socket, stateDir string) (*Instance, error) {
 	if socket == "" {
 		return nil, errors.New("relaynode: the local socket path is empty")
@@ -81,8 +90,8 @@ func AcquireInstance(socket, stateDir string) (*Instance, error) {
 	if stateDir == "" {
 		return nil, errors.New("relaynode: the state directory path is empty")
 	}
-	stateDir, err := resolveDir(stateDir)
-	if err != nil {
+	// Before anything is created: a link to nowhere is refused here.
+	if _, err := resolveDir(stateDir); err != nil {
 		return nil, fmt.Errorf("relaynode: state directory: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(socket), 0o755); err != nil { //nolint:gosec // the socket's directory is not secret; the socket is owner only
@@ -95,11 +104,17 @@ func AcquireInstance(socket, stateDir string) (*Instance, error) {
 	if err != nil {
 		return nil, fmt.Errorf("relaynode: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(stateDir), 0o755); err != nil { //nolint:gosec // the parent is not secret; the state directory is owner only
+	if err := secureDir(stateDir); err != nil {
 		_ = lock.Close()
-		return nil, fmt.Errorf("relaynode: state directory parent: %w", err)
+		return nil, err
 	}
-	dirLock, err := flock.TryLock(stateDir + ".lock")
+	// Now that it exists, its one name.
+	stateDir, err = resolveDir(stateDir)
+	if err != nil {
+		_ = lock.Close()
+		return nil, fmt.Errorf("relaynode: state directory: %w", err)
+	}
+	dirLock, err := flock.TryLock(filepath.Join(stateDir, LockFile))
 	if err != nil {
 		_ = lock.Close()
 		if errors.Is(err, flock.ErrHeld) {
@@ -111,10 +126,10 @@ func AcquireInstance(socket, stateDir string) (*Instance, error) {
 }
 
 // resolveDir returns the one name of dir that every spelling of it
-// leads to: absolute, with symbolic links followed. The lock of a
-// state directory is named after it, so a link to the directory
-// contends for the same lock. A directory that is not there yet is
-// named through its closest ancestor that is.
+// leads to: absolute, with symbolic links followed. A node is known by
+// it, so a stop that names the directory through a link still means
+// this node. A directory that is not there yet is named through its
+// closest ancestor that is.
 func resolveDir(dir string) (string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -127,7 +142,7 @@ func resolveDir(dir string) (string, error) {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	// A link whose target is missing has no name to lock yet, and the
+	// A link whose target is missing names no directory yet, and the
 	// link's own name would stop being the directory's as soon as the
 	// target appears.
 	if fi, lerr := os.Lstat(abs); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {

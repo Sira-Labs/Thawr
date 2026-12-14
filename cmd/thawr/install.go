@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sira-labs/thawr/internal/client"
+	"github.com/sira-labs/thawr/internal/relaynode"
 	"github.com/sira-labs/thawr/internal/server"
 	"github.com/sira-labs/thawr/internal/svc"
 )
@@ -21,6 +22,7 @@ import (
 const (
 	serviceServer = "thawr-server"
 	serviceClient = "thawr-client"
+	serviceRelay  = "thawr-relay"
 )
 
 // cliDeps are the process-level dependencies of the install commands,
@@ -32,10 +34,13 @@ type cliDeps struct {
 	homeDir    func() (string, error)
 	enroll     func(context.Context, client.Options) (client.State, error)
 	mkdirAll   func(string, os.FileMode) error
+	// registerRelay registers a relay node with its server.
+	registerRelay func(context.Context, relaynode.RegisterOptions) (relaynode.State, error)
 }
 
 func productionDeps() cliDeps {
-	return cliDeps{newManager: svc.New, isRoot: isRoot, executable: os.Executable, homeDir: os.UserHomeDir, enroll: client.Enroll, mkdirAll: os.MkdirAll}
+	return cliDeps{newManager: svc.New, isRoot: isRoot, executable: os.Executable, homeDir: os.UserHomeDir, enroll: client.Enroll, mkdirAll: os.MkdirAll,
+		registerRelay: relaynode.Register}
 }
 
 // ensureServerDirs creates the data directory and the admin socket's
