@@ -38,6 +38,16 @@ type Service struct {
 	ReadWritePaths []string
 	// Reload adds a SIGHUP reload action where the manager supports one.
 	Reload bool
+	// RuntimeDirectory is the directory under /run that systemd creates
+	// for the service and removes when it stops; empty means "thawr".
+	// Two services that can run on one host must not share one: the
+	// one that stops would take the other's socket with it.
+	RuntimeDirectory string
+	// KeepRuntimeDirectory leaves the runtime directory in place when
+	// the service stops or fails to start. A service whose command can
+	// also run in the foreground from the same directory needs it: the
+	// unit's stop would remove the foreground process's files.
+	KeepRuntimeDirectory bool
 }
 
 // Manager registers, starts, stops and removes services.
@@ -110,6 +120,11 @@ func (s Service) validate() error {
 	}
 	if s.Exec == "" {
 		return fmt.Errorf("svc: service %s has no executable", s.Name)
+	}
+	if s.RuntimeDirectory != "" {
+		if err := validName(s.RuntimeDirectory); err != nil {
+			return fmt.Errorf("svc: runtime directory: %w", err)
+		}
 	}
 	return nil
 }

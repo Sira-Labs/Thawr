@@ -35,17 +35,14 @@ func relaySocketPermission(socket string) error {
 // registerRelayIfNeeded registers this host as a relay node when
 // stateDir holds no registration, using --server, --token and
 // --public-url; a registered node ignores a token.
-func registerRelayIfNeeded(ctx context.Context, logger *slog.Logger, f relayUpFlags, stateDir string) error {
+func registerRelayIfNeeded(ctx context.Context, deps cliDeps, logger *slog.Logger, f relayUpFlags, stateDir string) error {
 	st, err := relaynode.LoadState(stateDir)
 	switch {
 	case errors.Is(err, relaynode.ErrNotRegistered):
-		if f.serverURL == "" || f.token == "" || f.publicURL == "" {
-			return &exitError{code: exitConfigError, err: errors.New("not registered: --server, --token and --public-url are required (the token comes from `thawr admin relay token` on the server)")}
+		if err := checkRelayRegistrationFlags(f); err != nil {
+			return err
 		}
-		if _, err := relaynode.ValidatePublicURL(f.publicURL); err != nil {
-			return &exitError{code: exitConfigError, err: err}
-		}
-		st, err := relaynode.Register(ctx, relaynode.RegisterOptions{
+		st, err := deps.registerRelay(ctx, relaynode.RegisterOptions{
 			Server: f.serverURL, Token: f.token, Fingerprint: f.fingerprint, AcceptFingerprint: f.acceptFingerprint,
 			Name: f.name, PublicURL: f.publicURL, StateDir: stateDir, Version: version,
 		})
@@ -76,7 +73,62 @@ func registerRelayIfNeeded(ctx context.Context, logger *slog.Logger, f relayUpFl
 	return nil
 }
 
-func newRelayCmd() *cobra.Command {
+// addRelayCommonFlags registers --state-dir and --socket.
+func addRelayCommonFlags(cmd *cobra.Command, stateDir, socket *string) {
+	cmd.Flags().StringVar(stateDir, "state-dir", relaynode.DefaultDir(), "state directory ($"+relaynode.EnvStateDir+")")
+	cmd.Flags().StringVar(socket, "socket", relaynode.DefaultSocket(), "local control socket ($"+relaynode.EnvSocket+")")
+}
+
+// addRelayUpFlags registers the flags `relay up` and `relay install`
+// share.
+func addRelayUpFlags(cmd *cobra.Command, f *relayUpFlags) {
+	cmd.Flags().StringVar(&f.serverURL, "server", "", "server URL for registration, e.g. https://vpn.example.com")
+	cmd.Flags().StringVar(&f.token, "token", "", "one-time relay token from `thawr admin relay token`")
+	cmd.Flags().StringVar(&f.fingerprint, "fingerprint", "", "server TLS fingerprint (sha256:...)")
+	cmd.Flags().BoolVar(&f.acceptFingerprint, "accept-fingerprint", false, "trust whatever certificate the server presents now (prints it)")
+	cmd.Flags().StringVar(&f.name, "name", "", "relay name to request; a token created with --name fixes it")
+	cmd.Flags().StringVar(&f.publicURL, "public-url", "", "what devices dial: https://host:port")
+	cmd.Flags().StringVar(&f.listen, "listen", relaynode.DefaultListen, "local address to listen on")
+	cmd.Flags().DurationVar(&f.grace, "server-grace", relaynode.DefaultGrace, "how long sessions are kept when the server is unreachable; 0 closes them at once")
+	cmd.Flags().StringVar(&f.logLevel, "log-level", "info", "debug, info, warn or error")
+}
+
+// checkRelayRegistrationFlags reports what a first start lacks.
+func checkRelayRegistrationFlags(f relayUpFlags) error {
+	if f.serverURL == "" || f.token == "" || f.publicURL == "" {
+		return &exitError{code: exitConfigError, err: errors.New("not registered: --server, --token and --public-url are required (the token comes from `thawr admin relay token` on the server)")}
+	}
+	if _, err := relaynode.ValidatePublicURL(f.publicURL); err != nil {
+		return &exitError{code: exitConfigError, err: err}
+	}
+	return nil
+}
+
+// precheckRelayStart refuses a start that cannot work before anything
+// is locked or created: a first start without what registration needs
+// would otherwise leave an empty state directory behind. A node that
+// already answers on the socket is reported first, being the likelier
+// mistake. The look at the registration is only a first one;
+// registerRelayIfNeeded decides again under the lock.
+func precheckRelayStart(f relayUpFlags, stateDir, socket string) error {
+	if f.grace < 0 {
+		return &exitError{code: exitConfigError, err: errors.New("--server-grace must not be negative")}
+	}
+	// Without its socket a node could be neither seen nor stopped by
+	// `relay status` and `relay down`, nor found by a second `relay up`.
+	if socket == "" {
+		return &exitError{code: exitConfigError, err: errors.New("--socket must not be empty")}
+	}
+	if err := relaynode.CheckNotRunning(socket); err != nil {
+		return relayRunError(err, socket)
+	}
+	if _, err := relaynode.LoadState(stateDir); errors.Is(err, relaynode.ErrNotRegistered) {
+		return checkRelayRegistrationFlags(f)
+	}
+	return nil
+}
+
+func newRelayCmd(deps cliDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "relay",
 		Short: "Run a standalone relay node close to the devices that need it",
@@ -90,10 +142,7 @@ everything falls back to.`,
 		upf              relayUpFlags
 		stateDir, socket string
 	)
-	common := func(c *cobra.Command) {
-		c.Flags().StringVar(&stateDir, "state-dir", relaynode.DefaultDir(), "state directory ($"+relaynode.EnvStateDir+")")
-		c.Flags().StringVar(&socket, "socket", relaynode.DefaultSocket(), "local control socket ($"+relaynode.EnvSocket+")")
-	}
+	common := func(c *cobra.Command) { addRelayCommonFlags(c, &stateDir, &socket) }
 
 	up := &cobra.Command{
 		Use:   "up",
@@ -105,32 +154,26 @@ it; later starts need none of them. --public-url is what devices dial
 and must be https://host:port; --listen is the local address behind it.`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if upf.grace < 0 {
-				return &exitError{code: exitConfigError, err: errors.New("--server-grace must not be negative")}
-			}
-			// Without its socket a node could be neither seen nor
-			// stopped by `relay status` and `relay down`, nor found by
-			// a second `relay up`.
-			if socket == "" {
-				return &exitError{code: exitConfigError, err: errors.New("--socket must not be empty")}
+			if err := precheckRelayStart(upf, stateDir, socket); err != nil {
+				return err
 			}
 			// Before registration writes state: a running node must not
 			// have its files changed under it. Something that answers on
-			// the socket is one; the lock settles it for two that start
-			// together, and is held until this node is done.
-			if err := relaynode.CheckNotRunning(socket); err != nil {
-				return relayRunError(err, socket)
-			}
+			// the socket is one (checked above); the lock settles it for
+			// two that start together, and is held until this node is
+			// done.
 			inst, err := relaynode.AcquireInstance(socket, stateDir)
 			if err != nil {
 				return relayRunError(err, socket)
 			}
 			defer func() { _ = inst.Close() }()
 			logger := server.NewLogger(logConfig(upf.logLevel), cmd.ErrOrStderr())
-			if err := registerRelayIfNeeded(cmd.Context(), logger, upf, stateDir); err != nil {
+			// From here on the directory is the one the lock is held
+			// for, whatever the path given leads to by now.
+			if err := registerRelayIfNeeded(cmd.Context(), deps, logger, upf, inst.StateDir()); err != nil {
 				return err
 			}
-			node, err := relaynode.New(relaynode.Options{StateDir: stateDir, Listen: upf.listen, Grace: upf.grace, Instance: inst,
+			node, err := relaynode.New(relaynode.Options{StateDir: inst.StateDir(), Listen: upf.listen, Grace: upf.grace, Instance: inst,
 				Version: version, Logger: logger})
 			if err != nil {
 				return err
@@ -141,15 +184,7 @@ and must be https://host:port; --listen is the local address behind it.`,
 			return relayRunError(err, socket)
 		},
 	}
-	up.Flags().StringVar(&upf.serverURL, "server", "", "server URL for registration, e.g. https://vpn.example.com")
-	up.Flags().StringVar(&upf.token, "token", "", "one-time relay token from `thawr admin relay token`")
-	up.Flags().StringVar(&upf.fingerprint, "fingerprint", "", "server TLS fingerprint (sha256:...)")
-	up.Flags().BoolVar(&upf.acceptFingerprint, "accept-fingerprint", false, "trust whatever certificate the server presents now (prints it)")
-	up.Flags().StringVar(&upf.name, "name", "", "relay name to request; a token created with --name fixes it")
-	up.Flags().StringVar(&upf.publicURL, "public-url", "", "what devices dial: https://host:port")
-	up.Flags().StringVar(&upf.listen, "listen", relaynode.DefaultListen, "local address to listen on")
-	up.Flags().DurationVar(&upf.grace, "server-grace", relaynode.DefaultGrace, "how long sessions are kept when the server is unreachable; 0 closes them at once")
-	up.Flags().StringVar(&upf.logLevel, "log-level", "info", "debug, info, warn or error")
+	addRelayUpFlags(up, &upf)
 	common(up)
 
 	var (
@@ -208,7 +243,7 @@ unreachable, 2 usage error, 3 relay not running.`,
 	status.Flags().BoolVar(&asJSON, "json", false, "print the status document as JSON")
 	common(status)
 
-	cmd.AddCommand(up, down, status)
+	cmd.AddCommand(up, down, status, newRelayInstallCmd(deps), newRelayUninstallCmd(deps), newRelayStartCmd(deps), newRelayStopCmd(deps))
 	return cmd
 }
 
@@ -271,8 +306,9 @@ func relayDown(ctx context.Context, out io.Writer, socket, stateDir string, forg
 		return err
 	}
 	defer func() { _ = inst.Close() }()
-	st, loadErr := relaynode.LoadState(stateDir)
-	removed, err := relaynode.Forget(stateDir)
+	// The directory the lock is held for, not the path as given.
+	st, loadErr := relaynode.LoadState(inst.StateDir())
+	removed, err := relaynode.Forget(inst.StateDir())
 	if err != nil {
 		return err
 	}

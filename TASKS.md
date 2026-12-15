@@ -917,9 +917,10 @@ tree that followed. One commit each, highest severity first.
       listener). S8-3c went in two parts: S8-3c1 is done (2026-12-09:
       `thawr relay up | status | down`, the node's local socket, the
       netns test that a relay registers and comes online, the threat
-      model rows). Open: S8-3c2 (`thawr relay install | uninstall |
-      start | stop` through `internal/svc`, with the systemd
-      integration test). Then S8-4 client; the netns test in which
+      model rows). S8-3c2 is done (2026-12-14: `thawr relay install |
+      uninstall | start | stop` through `internal/svc`, with the
+      systemd integration test), and with it S8-3: the relay node is
+      complete. Open: S8-4 client; the netns test in which
       two devices behind symmetric NATs talk through a standalone
       relay needs the client and comes with S8-4.
       - S8-2a: nothing calls `control.Relays` yet, so no behaviour
@@ -1071,10 +1072,47 @@ tree that followed. One commit each, highest severity first.
         queued before the access list was set would otherwise be
         served (review of #78).
       - S8-3c1: there are two locks, one next to the socket and one
-        next to the state directory (`<dir>.lock`, beside it so a
-        refused start leaves no directory). Without the second a
-        node's registration could be forgotten, or registered over,
-        through another `--socket` (review of #78).
+        for the state directory. Without the second a node's
+        registration could be forgotten, or registered over, through
+        another `--socket` (review of #78).
+      - S8-3c2: the state directory's lock moved into the directory
+        (`lock`; it lay beside it as `<dir>.lock`). The systemd
+        unit mounts everything but the service's own directories
+        read-only, so a lock in `/var/lib` could not be taken by the
+        service. A refused start still leaves no directory: what a
+        first start lacks is checked before anything is locked, and
+        the socket's lock comes before the directory is made.
+      - S8-3c2: the relay's socket moved from `/var/run/thawr` to
+        `/var/run/thawr-relay`, and `svc.Service` got a
+        `RuntimeDirectory`. systemd removes a unit's runtime directory
+        when the unit stops; a client service stopping beside a relay
+        would have removed the relay's socket and, worse, its lock
+        file, after which a second node could start.
+      - S8-3c2: the relay unit keeps its runtime directory when it
+        stops (`RuntimeDirectoryPreserve=yes`). A service start that
+        loses to a foreground `relay up` on the same socket would
+        otherwise remove that node's socket and lock file and then
+        restart every two seconds (review of #80).
+      - S8-3c2: the state directory's lock is named `lock`, without
+        the `.lock` ending a socket's lock has, so a socket placed in
+        the state directory cannot collide with it; and registering,
+        forgetting and purging use the directory the lock is held for
+        (`Instance.StateDir`), not the path as given, which a link
+        could have turned elsewhere meanwhile (review of #80).
+      - S8-3c2: `relay install` registers under the node's locks and
+        gives them back before the service starts, so the unit never
+        sees the token and no foreground node can start from the
+        directory in between.
+      - S8-3c2: `relay uninstall --purge` removes the TLS key and
+        certificate too, unlike `relay down --forget`, which keeps the
+        node's fingerprint for registering again: purge is "this host
+        is no relay any more".
+      - S8-3c2: the relay unit runs as root like the server's and the
+        client's. A relay needs root only for a port below 1024 and
+        its 0600 state; a unit of its own with a dedicated user and
+        `CAP_NET_BIND_SERVICE` would be tighter and is not done here
+        (it changes `internal/svc` for one service and the ownership
+        of an existing state directory).
       - S8-3c1: `down --forget` sends a stop that names the state
         directory and the node checks it; a status call followed by
         a stop left a moment for another node to take the socket

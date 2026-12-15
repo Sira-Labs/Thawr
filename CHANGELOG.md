@@ -95,8 +95,18 @@ when one exists, and GitHub's generated notes otherwise.
   connection, sessions, frames, bytes, drops and the grace period
   left, and exits 0 attached, 1 server unreachable, 2 usage, 3 not
   running. `relay down` stops it and waits until it has; `--forget`
-  then removes the registration. Clients do not use relay nodes yet,
-  and `relay install` follows.
+  then removes the registration. Clients do not use relay nodes yet.
+- `thawr relay install | uninstall | start | stop` (spec 016): the
+  relay node as a system service, `thawr-relay`, on systemd, launchd
+  and the Windows service manager. `relay install --server … --token …
+  --fingerprint sha256:… --public-url https://host:port` registers
+  first and then writes the service definition, which never contains
+  the token; a relay that already ran in the foreground is installed
+  as it is. `relay uninstall` keeps the registration, `--purge --yes`
+  removes it together with the node's TLS key. On Linux the relay's
+  socket is now `/var/run/thawr-relay/relay.sock`, in a directory of
+  its own, so that a client service stopping on the same host does not
+  remove it.
 
 - Admin UI: a "Relays" table under the peers table lists the
   registered relay nodes with URL, online or offline since, sessions,

@@ -45,7 +45,8 @@ func redirectServiceOutput(args []string) error {
 }
 
 // serviceNameFor is the service a command line runs as: the name
-// `thawr server install` or `thawr client install` registered.
+// `thawr server install`, `thawr client install` or `thawr relay
+// install` registered.
 func serviceNameFor(args []string) string {
 	if len(args) == 0 {
 		return ""
@@ -55,6 +56,8 @@ func serviceNameFor(args []string) string {
 		return serviceServer
 	case "client":
 		return serviceClient
+	case "relay":
+		return serviceRelay
 	}
 	return ""
 }

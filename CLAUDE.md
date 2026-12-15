@@ -52,6 +52,7 @@ make release VERSION=vX.Y.Z   # scripts/release.sh: reproducible archives, SHA25
 make release-verify           # builds two targets twice, fails unless byte-identical
                    # thawr server|client install|uninstall register the binary with systemd, launchd or the Windows SCM (root)
                    # thawr relay up|status|down run a standalone relay node (spec 016); relay status exits like client status
+                   # thawr relay install|uninstall|start|stop register and drive it as the service thawr-relay (root)
 make proto         # regenerate gRPC/protobuf code (buf + plugins via go run, nothing to install)
 ```
 

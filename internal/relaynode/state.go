@@ -120,11 +120,24 @@ func SaveSecret(dir, secret string) error {
 // It can be repeated: a call that removed one file and failed on the
 // other is finished by the next.
 func Forget(dir string) (bool, error) {
+	return removeFiles(dir, StateFile, SecretFile)
+}
+
+// Purge removes everything that makes the node this node: the
+// registration and the TLS key and certificate. A node that registers
+// afterwards has a new fingerprint. Like Forget it can be repeated.
+func Purge(dir string) (bool, error) {
+	return removeFiles(dir, StateFile, SecretFile, KeyFile, CertFile)
+}
+
+// removeFiles removes the named files in dir and reports whether there
+// was anything to remove; a failure on one does not keep the others.
+func removeFiles(dir string, names ...string) (bool, error) {
 	var (
 		errs    []error
 		removed bool
 	)
-	for _, name := range []string{StateFile, SecretFile} {
+	for _, name := range names {
 		err := os.Remove(filepath.Join(dir, name))
 		switch {
 		case err == nil:

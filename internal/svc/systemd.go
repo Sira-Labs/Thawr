@@ -135,7 +135,8 @@ func (m *systemd) Logs(name string) string { return "journalctl -u " + name + " 
 
 // RenderSystemdUnit renders the unit file for s. The process runs as
 // root (it creates WireGuard interfaces) inside a read-only view of the
-// system except for its own directories and /run/thawr.
+// system except for its own directories and its runtime directory
+// under /run.
 func RenderSystemdUnit(s Service) string {
 	var b strings.Builder
 	b.WriteString("[Unit]\n")
@@ -145,7 +146,14 @@ func RenderSystemdUnit(s Service) string {
 	if s.Reload {
 		b.WriteString("ExecReload=/bin/kill -HUP $MAINPID\n")
 	}
-	b.WriteString("Restart=on-failure\nRestartSec=2\nRuntimeDirectory=thawr\n")
+	runtimeDir := s.RuntimeDirectory
+	if runtimeDir == "" {
+		runtimeDir = "thawr"
+	}
+	fmt.Fprintf(&b, "Restart=on-failure\nRestartSec=2\nRuntimeDirectory=%s\n", runtimeDir)
+	if s.KeepRuntimeDirectory {
+		b.WriteString("RuntimeDirectoryPreserve=yes\n")
+	}
 	b.WriteString("NoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\n")
 	if len(s.ReadWritePaths) > 0 {
 		quoted := make([]string, 0, len(s.ReadWritePaths))

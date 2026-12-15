@@ -246,13 +246,17 @@ state. Which relay carries it is an attribute of the path.
 - `relay status`: server reachable or not, sessions, frames, bytes,
   drops, grace period remaining when the server is away. Exit codes as
   for `client status`. It talks to the running node over a local socket
-  (`/var/run/thawr/relay.sock`, `--socket`, `THAWR_RELAY_SOCKET`) that
-  only its owner may use (SYSTEM and Administrators on Windows), since
-  `relay down` goes the same way. A lock file next to it makes one node
-  per host and socket, and one next to the state directory makes one
-  node per registration, whatever socket is named; `relay up` takes
-  both before it registers, so two first starts cannot both spend a
-  token or write into the same directory. Exit 3 means nothing listens
+  (`/var/run/thawr-relay/relay.sock`, `--socket`, `THAWR_RELAY_SOCKET`)
+  that only its owner may use (SYSTEM and Administrators on Windows),
+  since `relay down` goes the same way. The socket has a directory of
+  its own, not the client's `/var/run/thawr`: systemd removes a
+  service's runtime directory when the service stops, and a client on
+  the same host must not take the relay's socket and lock with it. A
+  lock file next to the socket makes one node per host and socket, and
+  one in the state directory (`lock`) makes one node per
+  registration, whatever socket is named; `relay up` takes both before
+  it registers, so two first starts cannot both spend a token or write
+  into the same directory. Exit 3 means nothing listens
   on the socket; a node that is there and does not answer is an error,
   not "not running".
 - `relay down` returns once the node has stopped. `--forget` removes
@@ -260,6 +264,28 @@ state. Which relay carries it is an attribute of the path.
   of the state directory any more; the stop it sends names the state
   directory, and a node that runs from another one refuses it and
   keeps running. An unconfirmed stop removes nothing.
+- `relay install` registers first, exactly as `relay up` does and
+  under the same locks, and only then writes the service definition
+  (`thawr-relay`, spec 009's managers), which runs `relay up` with
+  `--state-dir`, `--socket`, `--listen`, `--server-grace` and
+  `--log-level` and therefore holds neither the token nor the server.
+  A relay that is already registered is installed as it is. An
+  installed service takes no new settings: `relay uninstall` first.
+  The systemd unit is the client's with `RuntimeDirectory=thawr-relay`
+  and `RuntimeDirectoryPreserve=yes`: a service start that fails
+  because a foreground node holds the socket must not remove that
+  node's socket and lock with the directory;
+  it runs as root like the others, which a relay needs only for a
+  port below 1024 and its 0600 state (narrowing it is left for later).
+  `relay start` and `relay stop` drive the service; `relay start`
+  refuses while a foreground `relay up` answers on the service's
+  socket. A node stopped with `relay down` ended cleanly, so the
+  service manager leaves it down until `relay start` or the next boot.
+  `relay uninstall` stops and unregisters the service and keeps the
+  state directory; `--purge --yes` also removes `relay.json`,
+  `relay.secret` and the TLS key and certificate, once it holds the
+  locks that prove no node runs from the directory. The server lists
+  the relay until `thawr admin relay delete`.
 - A registered relay keeps the `--public-url` it registered with. A
   different one on a later `relay up` is refused with the way to
   change it (delete on the server, `relay down --forget`, register
