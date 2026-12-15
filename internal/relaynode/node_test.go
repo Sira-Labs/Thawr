@@ -663,6 +663,14 @@ func TestLocalSocketPath(t *testing.T) {
 	if _, err := os.Stat(fresh); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the refused socket path left a state directory: %v", err)
 	}
+	// Its name in other letters is the same file only where the file
+	// system ignores case; there it is refused too, elsewhere it is a
+	// name like any other.
+	if other, err := AcquireInstance(filepath.Join(fresh, strings.ToUpper(LockFile)), fresh); err == nil {
+		_ = other.Close()
+	} else if !strings.Contains(err.Error(), "lock file") {
+		t.Errorf("a socket named like the lock file in capitals: %v", err)
+	}
 	if dangling := filepath.Join(dir, "dangling"); os.Symlink(filepath.Join(dir, "nowhere"), dangling) == nil {
 		if held, err := AcquireInstance(filepath.Join(dir, "spare.sock"), dangling); err == nil {
 			_ = held.Close()

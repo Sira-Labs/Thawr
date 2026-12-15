@@ -126,7 +126,17 @@ func AcquireInstance(socket, stateDir string) (*Instance, error) {
 		}
 		return nil, fmt.Errorf("relaynode: %w", err)
 	}
-	return &Instance{socket: socket, stateDir: stateDir, lock: lock, dirLock: dirLock}, nil
+	inst := &Instance{socket: socket, stateDir: stateDir, lock: lock, dirLock: dirLock}
+	// The check by name above does not see every way two names can
+	// mean one file (a file system that ignores case, a link); the
+	// files themselves say it.
+	if at, err := os.Lstat(socket); err == nil {
+		if lockFile, err := os.Stat(filepath.Join(stateDir, LockFile)); err == nil && os.SameFile(at, lockFile) {
+			_ = inst.Close()
+			return nil, fmt.Errorf("relaynode: %s is the state directory's lock file; choose another --socket", socket)
+		}
+	}
+	return inst, nil
 }
 
 // resolveDir returns the one name of dir that every spelling of it
