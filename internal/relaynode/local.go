@@ -99,6 +99,11 @@ func AcquireInstance(socket, stateDir string) (*Instance, error) {
 	if err != nil {
 		return nil, fmt.Errorf("relaynode: state directory: %w", err)
 	}
+	// The one name a socket in the state directory cannot have: the
+	// lock file would lie where the socket belongs.
+	if filepath.Base(socket) == LockFile && sameDir(filepath.Dir(socket), stateDir) {
+		return nil, fmt.Errorf("relaynode: %s is the state directory's lock file; choose another --socket", socket)
+	}
 	if err := os.MkdirAll(filepath.Dir(socket), 0o755); err != nil { //nolint:gosec // the socket's directory is not secret; the socket is owner only
 		return nil, fmt.Errorf("relaynode: socket dir: %w", err)
 	}

@@ -654,6 +654,15 @@ func TestLocalSocketPath(t *testing.T) {
 		}
 		_ = inside.Close()
 	}
+	// The lock file's own name is refused before anything is created.
+	fresh := filepath.Join(shortDir(t), "state")
+	if taken, err := AcquireInstance(filepath.Join(fresh, LockFile), fresh); err == nil || !strings.Contains(err.Error(), "lock file") {
+		_ = taken.Close()
+		t.Errorf("a socket at the state directory's lock file: %v", err)
+	}
+	if _, err := os.Stat(fresh); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the refused socket path left a state directory: %v", err)
+	}
 	if dangling := filepath.Join(dir, "dangling"); os.Symlink(filepath.Join(dir, "nowhere"), dangling) == nil {
 		if held, err := AcquireInstance(filepath.Join(dir, "spare.sock"), dangling); err == nil {
 			_ = held.Close()
