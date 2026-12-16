@@ -157,8 +157,20 @@ type Client struct {
 	latency   map[string]time.Duration
 	measuring bool
 	closed    bool
-	// stop ends the measuring loop.
-	stop chan struct{}
+	// reported is the home OnHome was last told; notifying is set while
+	// a goroutine is telling it.
+	reported  string
+	notifying bool
+	// failures counts the times a node took no connection, and
+	// failedAt is the count at each node's last time: a latency taken
+	// before that says nothing about the node now.
+	failures uint64
+	failedAt map[string]uint64
+	// stop ends the measuring loop; remeasure asks it for a sweep now.
+	stop      chan struct{}
+	remeasure chan struct{}
+	// runs counts the connection loops, for Close.
+	runs sync.WaitGroup
 }
 
 type proxy struct {
@@ -170,10 +182,10 @@ type proxy struct {
 	link atomic.Pointer[link]
 	// Guarded by Client.mu. home is the relay the peer is to be reached
 	// through and via the one it is reached through now: the server
-	// while the home does not take a connection. failed is the home
-	// that did not; the peer returns to it once it connects.
-	home, via, failed string
-	join              bool
+	// while the home takes no connection; the peer moves to its home
+	// once that has connected.
+	home, via string
+	join      bool
 }
 
 // link is the connection to one relay.
@@ -181,10 +193,14 @@ type link struct {
 	id        string
 	out       chan Frame
 	connected atomic.Bool
-	// pong is told about the next PONG, for a latency measurement.
-	pong atomic.Pointer[chan struct{}]
-	// Guarded by Client.mu.
+	// probe hands a latency measurement to the connection's writer;
+	// kick ends the wait before the next connection attempt.
+	probe chan chan time.Duration
+	kick  chan struct{}
+	// Guarded by Client.mu. down is set while a relay node takes no
+	// connection: nothing new is sent to it until it has connected.
 	running   bool
+	down      bool
 	cancel    context.CancelFunc
 	done      chan struct{}
 	idleSince time.Time
@@ -194,7 +210,8 @@ type link struct {
 func NewClient(opts ClientOptions) *Client {
 	opts = opts.withDefaults()
 	return &Client{opts: opts, log: opts.Logger, proxies: map[Key]*proxy{}, releasing: map[Key]*time.Timer{},
-		links: map[string]*link{}, nodes: map[string]Node{}, latency: map[string]time.Duration{}, stop: make(chan struct{})}
+		links: map[string]*link{}, nodes: map[string]Node{}, latency: map[string]time.Duration{}, failedAt: map[string]uint64{},
+		stop: make(chan struct{}), remeasure: make(chan struct{}, 1)}
 }
 
 // ErrClientClosed is returned after Close.
@@ -207,8 +224,9 @@ func (c *Client) Endpoint(ctx context.Context, key Key) (netip.AddrPort, error) 
 
 // EndpointVia returns the loopback address WireGuard should use for
 // peer key, creating the proxy and the connections its route needs.
-// Calling it again for a peer that fell back to the server tries the
-// peer's home relay once more.
+// A peer whose home relay takes no connection is sent through the
+// server and moves to its home once that has connected; calling this
+// again for it makes the next attempt at the home now.
 func (c *Client) EndpointVia(ctx context.Context, key Key, r Route) (netip.AddrPort, error) {
 	c.mu.Lock()
 	if c.closed {
@@ -237,16 +255,40 @@ func (c *Client) EndpointVia(ctx context.Context, key Key, r Route) (netip.AddrP
 		c.proxies[key] = p
 		// Routed before the reader starts: its first datagram needs a
 		// link.
-		c.routeLocked(p, r, true)
+		c.routeLocked(p, r)
 		go c.readProxy(p)
+		if len(c.proxies) == 1 {
+			// Relaying starts, or starts again: what was measured
+			// while nothing was relayed is old.
+			c.sweepSoon()
+		}
 	} else {
-		c.routeLocked(p, r, true)
+		c.routeLocked(p, r)
+	}
+	if home := c.links[p.home]; p.via != p.home && home != nil {
+		home.wake()
 	}
 	c.refreshLocked()
 	c.measureLocked()
 	addr := p.addr
 	c.mu.Unlock()
 	return addr, nil
+}
+
+// sweepSoon asks the measuring loop for a sweep now.
+func (c *Client) sweepSoon() {
+	select {
+	case c.remeasure <- struct{}{}:
+	default:
+	}
+}
+
+// wake ends the link's wait before its next connection attempt.
+func (l *link) wake() {
+	select {
+	case l.kick <- struct{}{}:
+	default:
+	}
 }
 
 // SetRoute updates where an already relayed peer is reached, when the
@@ -256,29 +298,34 @@ func (c *Client) SetRoute(key Key, r Route) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if p, ok := c.proxies[key]; ok && !c.closed {
-		c.routeLocked(p, r, false)
+		c.routeLocked(p, r)
 		c.refreshLocked()
 	}
 }
 
 // routeLocked points p at its home. A home this device has no ticket
-// for is the server. retry gives a home that failed before another
-// chance; without it the peer stays on the server until that home
-// connects.
-func (c *Client) routeLocked(p *proxy, r Route, retry bool) {
+// for is the server. A peer is sent through its home from the first
+// frame, which waits there while the connection is set up, unless the
+// home is known to take none: then, and for as long as that lasts, the
+// peer is sent through the server.
+func (c *Client) routeLocked(p *proxy, r Route) {
 	home := r.Home
 	if _, known := c.nodes[home]; !known {
 		home = ""
 	}
-	changed := p.link.Load() == nil || home != p.home
+	moved := p.link.Load() == nil || home != p.home
 	p.home, p.join = home, r.Join
-	if changed || (retry && p.via != home) {
-		p.failed = ""
+	// The home's link runs even while the peer is on the server: when
+	// it connects, the peer moves to it.
+	l := c.ensureLocked(home)
+	switch {
+	case l.down:
+		if p.via != "" || p.link.Load() == nil {
+			c.sendViaLocked(p, "")
+		}
+	case moved:
 		c.sendViaLocked(p, home)
 	}
-	// The home's link runs even while the peer is on the server: when
-	// it connects, the peer moves back.
-	c.ensureLocked(home)
 	if r.Join {
 		c.ensureLocked("")
 	}
@@ -297,7 +344,7 @@ func (c *Client) sendViaLocked(p *proxy, id string) {
 func (c *Client) ensureLocked(id string) *link {
 	l, ok := c.links[id]
 	if !ok {
-		l = &link{id: id, out: make(chan Frame, 256)}
+		l = &link{id: id, out: make(chan Frame, 256), probe: make(chan chan time.Duration), kick: make(chan struct{}, 1)}
 		c.links[id] = l
 	}
 	if !l.running {
@@ -305,6 +352,7 @@ func (c *Client) ensureLocked(id string) *link {
 		l.idleSince = time.Time{}
 		ctx, cancel := context.WithCancel(context.Background())
 		l.cancel, l.done = cancel, make(chan struct{})
+		c.runs.Add(1)
 		go c.run(ctx, l, cancel, l.done)
 	}
 	return l
@@ -355,45 +403,77 @@ func (c *Client) SetNodes(nodes []Node) {
 		}
 	}
 	c.nodes = listed
+	// A link to a node that is not listed any more is given up, its
+	// loop told to end. It leaves the table now, so a node that is
+	// listed again starts with a link of its own, which the old loop
+	// cannot touch.
 	for id, l := range c.links {
 		if _, ok := listed[id]; id != "" && !ok {
-			delete(c.latency, id)
-			if l.running {
-				// Not running from now on, so that a node listed again
-				// gets a new run and does not wait for this one to end.
-				l.running = false
+			l.running = false
+			if l.cancel != nil {
 				l.cancel()
 			}
+			delete(c.links, id)
+		}
+	}
+	for id := range c.latency {
+		if _, ok := listed[id]; !ok {
+			delete(c.latency, id)
+		}
+	}
+	for id := range c.failedAt {
+		if _, ok := listed[id]; !ok {
+			delete(c.failedAt, id)
 		}
 	}
 	for _, p := range c.proxies {
 		if _, ok := listed[p.home]; p.home != "" && !ok {
-			p.home, p.failed = "", ""
+			p.home = ""
 			c.sendViaLocked(p, "")
 		}
 	}
-	home, moved := c.rehomeLocked()
+	c.rehomeLocked()
 	c.refreshLocked()
 	c.measureLocked()
 	c.mu.Unlock()
-	if moved {
-		c.opts.OnHome(home)
-	}
+	c.notifyHome()
 }
 
-// rehomeLocked chooses the home again from the last measurement and
-// reports whether it moved.
-func (c *Client) rehomeLocked() (string, bool) {
+// rehomeLocked chooses the home again from the last measurement. The
+// caller tells OnHome with notifyHome once it has let go of the lock.
+func (c *Client) rehomeLocked() {
 	home := ChooseHome(c.home, c.latency)
 	if home == c.home {
-		return home, false
+		return
 	}
 	c.log.Info("home relay", "relay", relayName(home), "was", relayName(c.home))
 	c.home = home
 	if len(c.proxies) > 0 {
 		c.ensureLocked(home)
 	}
-	return home, true
+}
+
+// notifyHome tells OnHome the home when it is not the one it was told
+// last. The calls are made one at a time, without the lock, and in the
+// order the home changed: whoever finds a call in progress leaves the
+// newer home to it. So the last thing OnHome heard is the home, also
+// when it changed again while OnHome ran or from within it.
+func (c *Client) notifyHome() {
+	c.mu.Lock()
+	if c.notifying {
+		c.mu.Unlock()
+		return
+	}
+	c.notifying = true
+	for c.home != c.reported && !c.closed {
+		home := c.home
+		c.reported = home
+		c.mu.Unlock()
+		c.opts.OnHome(home)
+		c.mu.Lock()
+	}
+	c.notifying = false
+	c.mu.Unlock()
 }
 
 // relayName is a relay id for a log line.
@@ -481,17 +561,14 @@ func (c *Client) Close() {
 		_ = p.conn.Close()
 		delete(c.proxies, k)
 	}
-	var waits []chan struct{}
 	for _, l := range c.links {
 		if l.cancel != nil {
 			l.cancel()
-			waits = append(waits, l.done)
 		}
 	}
 	c.mu.Unlock()
-	for _, done := range waits {
-		<-done
-	}
+	// Every loop, also those of links given up earlier.
+	c.runs.Wait()
 }
 
 // readProxy turns datagrams WireGuard sends to the proxy into frames.
@@ -537,14 +614,14 @@ func (c *Client) dial(ctx context.Context, l *link) (net.Conn, error) {
 	return c.opts.DialNode(ctx, n)
 }
 
-// run keeps the link's connection alive until the client closes or the
-// link idles out. It owns cancel and done: by the time it returns after
-// idling out, ensureLocked may already have started the next run with
-// its own pair.
+// run keeps the link's connection alive until the client closes, the
+// link idles out or it is given up. It owns cancel and done: by the
+// time it returns after idling out, ensureLocked may already have
+// started the next run with its own pair.
 func (c *Client) run(ctx context.Context, l *link, cancel context.CancelFunc, done chan struct{}) {
-	idledOut := false
+	ended := false
 	defer func() {
-		if !idledOut {
+		if !ended {
 			c.mu.Lock()
 			if l.done == done {
 				l.running = false
@@ -553,15 +630,21 @@ func (c *Client) run(ctx context.Context, l *link, cancel context.CancelFunc, do
 		}
 		cancel()
 		close(done)
+		c.runs.Done()
 	}()
 	name := relayName(l.id)
 	attempt := 0
 	for {
-		if idledOut = c.stopIfIdle(l); idledOut {
+		if ended = c.stopIfIdle(l); ended {
 			c.log.Info("relay connection closed: no relayed peers", "relay", name)
 			return
 		}
 		conn, err := c.dial(ctx, l)
+		if err == nil && ctx.Err() != nil {
+			// Given up while the connection was being made.
+			_ = conn.Close()
+			return
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -570,14 +653,14 @@ func (c *Client) run(ctx context.Context, l *link, cancel context.CancelFunc, do
 			delay := backoff(attempt, c.opts.MinBackoff, c.opts.MaxBackoff)
 			c.log.Warn("relay connect failed", "relay", name, "err", err, "retry_in", delay)
 			if l.id != "" {
-				if idledOut = c.nodeFailed(l); idledOut {
+				ended = c.nodeFailed(l)
+				c.notifyHome()
+				if ended {
 					return
 				}
 			}
-			select {
-			case <-ctx.Done():
+			if !l.wait(ctx, delay) {
 				return
-			case <-time.After(delay):
 			}
 			continue
 		}
@@ -586,15 +669,24 @@ func (c *Client) run(ctx context.Context, l *link, cancel context.CancelFunc, do
 		c.nodeConnected(l)
 		err = c.serve(ctx, l, conn)
 		c.log.Info("relay disconnected", "relay", name, "reason", closeReason(err))
-		if ctx.Err() != nil {
+		if !l.wait(ctx, backoff(1, c.opts.MinBackoff, c.opts.MaxBackoff)) {
 			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(backoff(1, c.opts.MinBackoff, c.opts.MaxBackoff)):
 		}
 	}
+}
+
+// wait sleeps for d before the next connection attempt, less when the
+// link is woken, and reports false when ctx ended.
+func (l *link) wait(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-l.kick:
+	case <-timer.C:
+	}
+	return ctx.Err() == nil
 }
 
 // nodeFailed sends the peers of a relay node that takes no connection
@@ -603,42 +695,51 @@ func (c *Client) run(ctx context.Context, l *link, cancel context.CancelFunc, do
 // link any more, having marked it as not running under the same lock.
 func (c *Client) nodeFailed(l *link) bool {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.links[l.id] != l {
+		// Given up: the id may name another link by now.
+		return true
+	}
+	l.down = true
 	for _, p := range c.proxies {
 		if p.via == l.id {
-			p.failed = l.id
 			c.sendViaLocked(p, "")
 			c.log.Info("relay node unreachable; peer sent through the server", "relay", l.id, "peer", fingerprint(p.key))
 		}
 	}
+	c.failures++
+	c.failedAt[l.id] = c.failures
 	delete(c.latency, l.id)
-	home, moved := c.rehomeLocked()
+	c.rehomeLocked()
 	c.refreshLocked()
-	stop := !c.usedLocked(l)
-	if stop {
-		l.running = false
+	if c.usedLocked(l) {
+		return false
 	}
-	c.mu.Unlock()
-	if moved {
-		c.opts.OnHome(home)
-	}
-	return stop
+	l.running = false
+	return true
 }
 
 // nodeConnected moves the peers whose home is l, and that were sent
-// through the server while it took no connection, back to it.
+// through the server while it took no connection, to it, and has the
+// node measured: a sweep that ran while it was still connecting has no
+// latency for it.
 func (c *Client) nodeConnected(l *link) {
 	if l.id == "" {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.links[l.id] != l {
+		return
+	}
+	l.down = false
 	for _, p := range c.proxies {
 		if p.home == l.id && p.via != l.id {
-			p.failed = ""
 			c.sendViaLocked(p, l.id)
 		}
 	}
 	c.refreshLocked()
+	c.sweepSoon()
 }
 
 // idleLocked reports whether the link has been without use for
@@ -667,6 +768,54 @@ func (c *Client) stopIfIdle(l *link) bool {
 	return true
 }
 
+// pings pairs the PONGs of one connection with the PINGs they answer.
+// A PONG carries nothing that says which PING it is for, but they come
+// back in the order the PINGs went out, and one goroutine writes every
+// PING: so the nth PONG answers the nth PING, and a measurement is
+// over when the PONG with its PING's number has come, not when any
+// PONG has, which may be a heartbeat's.
+type pings struct {
+	mu        sync.Mutex
+	sent, got uint64
+	waiting   []pingWaiter
+}
+
+type pingWaiter struct {
+	nth   uint64
+	start time.Time
+	done  chan time.Duration
+}
+
+// sentPing counts a PING that is about to be written; done, when not
+// nil, is told the round trip of this one.
+func (p *pings) sentPing(done chan time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sent++
+	if done != nil {
+		p.waiting = append(p.waiting, pingWaiter{nth: p.sent, start: time.Now(), done: done})
+	}
+}
+
+// gotPong counts a PONG and answers the measurements it completes.
+func (p *pings) gotPong() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.got++
+	kept := p.waiting[:0]
+	for _, w := range p.waiting {
+		if w.nth > p.got {
+			kept = append(kept, w)
+			continue
+		}
+		select {
+		case w.done <- time.Since(w.start):
+		default:
+		}
+	}
+	p.waiting = kept
+}
+
 // serve runs one connection: writer, pinger, idle check and the reader
 // in this goroutine.
 func (c *Client) serve(ctx context.Context, l *link, conn net.Conn) error {
@@ -676,20 +825,30 @@ func (c *Client) serve(ctx context.Context, l *link, conn net.Conn) error {
 	var once sync.Once
 	stop := func() { once.Do(func() { close(done); _ = conn.Close() }) }
 	defer stop()
-	var missed atomic.Int32
+	var (
+		missed atomic.Int32
+		seen   pings
+	)
 	go func() {
 		for {
+			var f Frame
 			select {
 			case <-done:
 				return
 			case <-ctx.Done():
 				stop()
 				return
-			case f := <-l.out:
-				if err := WriteFrame(conn, f); err != nil {
-					stop()
-					return
+			case f = <-l.out:
+				if f.Type == TypePing {
+					seen.sentPing(nil)
 				}
+			case measured := <-l.probe:
+				f = Frame{Type: TypePing}
+				seen.sentPing(measured)
+			}
+			if err := WriteFrame(conn, f); err != nil {
+				stop()
+				return
 			}
 		}
 	}()
@@ -730,9 +889,7 @@ func (c *Client) serve(ctx context.Context, l *link, conn net.Conn) error {
 			l.enqueue(Frame{Type: TypePong})
 		case TypePong:
 			missed.Store(0)
-			if waiter := l.pong.Swap(nil); waiter != nil {
-				close(*waiter)
-			}
+			seen.gotPong()
 		case TypePeerGone:
 			c.log.Debug("relay: peer gone", "peer", fingerprint(f.Key))
 		}

@@ -47,6 +47,11 @@ type nodeHost struct {
 	// down makes every connection attempt of the clients in the test
 	// fail, as a node that is switched off.
 	down atomic.Bool
+	// hold, when set, keeps every connection attempt waiting until it
+	// is closed.
+	hold atomic.Pointer[chan struct{}]
+	// attempts counts the connection attempts.
+	attempts atomic.Int32
 }
 
 func startNode(t *testing.T, id string) *nodeHost {
@@ -81,8 +86,19 @@ func (n *nodeHost) node(t *testing.T, key relay.Key, visible ...relay.Key) relay
 func dialNodes(hosts ...*nodeHost) func(context.Context, relay.Node) (net.Conn, error) {
 	return func(ctx context.Context, n relay.Node) (net.Conn, error) {
 		for _, h := range hosts {
-			if h.id == n.ID && h.down.Load() {
+			if h.id != n.ID {
+				continue
+			}
+			h.attempts.Add(1)
+			if h.down.Load() {
 				return nil, errors.New("connection refused")
+			}
+			if hold := h.hold.Load(); hold != nil {
+				select {
+				case <-*hold:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
 			}
 		}
 		return relay.Dial(ctx, n.URL, n.TLS, relay.EncodeTicket(n.Ticket))
@@ -255,6 +271,181 @@ func TestClientMeasuresLatency(t *testing.T) {
 	}
 }
 
+// TestClientMeasuresOnConnect: a node whose connection was still being
+// made when the first sweep ran is measured when it has connected, not
+// an interval later.
+func TestClientMeasuresOnConnect(t *testing.T) {
+	host := startHost(t, "sa")
+	keyA := host.keys["sa"]
+	n1 := startNode(t, "rl_one")
+	hold := make(chan struct{})
+	n1.hold.Store(&hold)
+	var home homes
+	a := newClient(t, host, "sa", newFakeWG(t).port, func(o *relay.ClientOptions) {
+		o.OnHome, o.DialNode, o.MeasureInterval = home.on, dialNodes(n1), time.Hour
+	})
+	var peer relay.Key
+	peer[0] = 3
+	a.SetNodes([]relay.Node{n1.node(t, keyA, peer)})
+	if _, err := a.EndpointVia(context.Background(), peer, relay.Route{Home: "rl_one"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the node being connected to", func() bool { return n1.attempts.Load() > 0 })
+	time.Sleep(100 * time.Millisecond)
+	if a.Home() != "" || n1.srv.Stats().Sessions != 0 {
+		t.Fatalf("before the node connected: home=%q sessions=%d", a.Home(), n1.srv.Stats().Sessions)
+	}
+	n1.hold.Store(nil)
+	close(hold)
+	waitFor(t, "the node is the home once it connected", func() bool { return home.last() == "rl_one" })
+	if st := n1.srv.Stats(); st.Sessions != 1 {
+		t.Errorf("sessions on the node: %d", st.Sessions)
+	}
+}
+
+// TestClientHomeReportsInOrder: whatever changes the home, and however
+// the changes overlap, the last thing OnHome heard is the home.
+func TestClientHomeReportsInOrder(t *testing.T) {
+	host := startHost(t, "sa")
+	keyA := host.keys["sa"]
+	n1, n2 := startNode(t, "rl_one"), startNode(t, "rl_two")
+	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
+	lat := &fixedLatency{lat: map[string]time.Duration{"rl_one": ms(10)}}
+	var (
+		home homes
+		a    *relay.Client
+	)
+	a = newClient(t, host, "sa", newFakeWG(t).port, func(o *relay.ClientOptions) {
+		o.Measure, o.MeasureInterval = lat.measure, 5*time.Millisecond
+		o.OnHome = func(id string) {
+			// A slow listener that asks the client back: the next
+			// change must wait for it and must not deadlock on it.
+			time.Sleep(2 * time.Millisecond)
+			_ = a.Home()
+			home.on(id)
+		}
+	})
+	var peer relay.Key
+	peer[0] = 3
+	nodes := []relay.Node{n1.node(t, keyA, peer), n2.node(t, keyA, peer)}
+	a.SetNodes(nodes)
+	if _, err := a.EndpointVia(context.Background(), peer, relay.Route{}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 40 {
+		// The home moves by measurement and by the list at once.
+		if i%2 == 0 {
+			lat.set(map[string]time.Duration{"rl_one": ms(10), "rl_two": ms(300)})
+		} else {
+			lat.set(map[string]time.Duration{"rl_one": ms(300), "rl_two": ms(10)})
+		}
+		if i%5 == 0 {
+			a.SetNodes(nodes[:1])
+			a.SetNodes(nodes)
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+	lat.set(map[string]time.Duration{"rl_one": ms(10), "rl_two": ms(300)})
+	waitFor(t, "the reports settle on the home", func() bool { return a.Home() == "rl_one" && home.last() == "rl_one" })
+	time.Sleep(50 * time.Millisecond)
+	if a.Home() != home.last() {
+		t.Errorf("the last report is %q, the home is %q", home.last(), a.Home())
+	}
+}
+
+// TestClientDropsLatencyFromBeforeAFailure: a node that took no
+// connection while a sweep was still measuring the others does not
+// become a candidate again through the latency that sweep took of it
+// earlier.
+func TestClientDropsLatencyFromBeforeAFailure(t *testing.T) {
+	host := startHost(t, "sa")
+	keyA := host.keys["sa"]
+	n1, n2 := startNode(t, "rl_one"), startNode(t, "rl_two")
+	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
+	var (
+		home    homes
+		oneDead atomic.Bool
+		block   atomic.Pointer[chan struct{}]
+		blocked = make(chan struct{}, 1)
+	)
+	// rl_one answers fast until it is dead; rl_two is slow, and can be
+	// made to keep a sweep waiting. A sweep asks in the order of ids.
+	measure := func(ctx context.Context, n relay.Node) (time.Duration, error) {
+		if n.ID == "rl_one" {
+			if oneDead.Load() {
+				return 0, errors.New("no answer")
+			}
+			return ms(5), nil
+		}
+		if wait := block.Load(); wait != nil {
+			select {
+			case blocked <- struct{}{}:
+			default:
+			}
+			select {
+			case <-*wait:
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		}
+		return ms(80), nil
+	}
+	a := newClient(t, host, "sa", newFakeWG(t).port, func(o *relay.ClientOptions) {
+		o.Measure, o.OnHome, o.DialNode, o.MeasureInterval = measure, home.on, dialNodes(n1, n2), 20*time.Millisecond
+	})
+	var peer relay.Key
+	peer[0] = 3
+	a.SetNodes([]relay.Node{n1.node(t, keyA, peer), n2.node(t, keyA, peer)})
+	if _, err := a.EndpointVia(context.Background(), peer, relay.Route{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "first home", func() bool { return home.last() == "rl_one" && n1.srv.Stats().Sessions == 1 })
+
+	// A sweep has taken rl_one's latency and waits for rl_two.
+	wait := make(chan struct{})
+	block.Store(&wait)
+	select {
+	case <-blocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no sweep reached rl_two")
+	}
+	// rl_one dies under it: the home moves to rl_two.
+	oneDead.Store(true)
+	n1.down.Store(true)
+	n1.srv.Close()
+	waitFor(t, "the home moves off the dead node", func() bool { return home.last() == "rl_two" })
+	// The sweep ends with the latency it took of rl_one before.
+	block.Store(nil)
+	close(wait)
+	time.Sleep(150 * time.Millisecond)
+	// Not even for a moment: the reports tell.
+	if got := home.all(); a.Home() != "rl_two" || len(got) != 2 || got[0] != "rl_one" || got[1] != "rl_two" {
+		t.Errorf("the dead node became the home again: home=%q reports=%v", a.Home(), got)
+	}
+}
+
+// TestDialEndsWithContext: a host that completes TLS and then never
+// answers the upgrade does not hold a caller past its context.
+func TestDialEndsWithContext(t *testing.T) {
+	silent := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	silent.StartTLS()
+	t.Cleanup(silent.Close)
+	cfg := silent.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	conn, err := relay.Dial(ctx, silent.URL, cfg, "unused")
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("the upgrade succeeded against a host that never answers")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > 3*time.Second {
+		t.Errorf("after %s: %v", time.Since(began), err)
+	}
+}
+
 // TestClientFallsBackToServer: a peer whose home relay takes no
 // connection is sent through the server's relay, returns to its home
 // when that connects, and a device that loses its own home takes the
@@ -268,7 +459,7 @@ func TestClientFallsBackToServer(t *testing.T) {
 	var homeA homes
 	latA := &fixedLatency{lat: map[string]time.Duration{"rl_one": 5 * time.Millisecond}}
 	a := newClient(t, host, "sa", wgA.port, func(o *relay.ClientOptions) {
-		o.Measure, o.OnHome, o.DialNode, o.ConnectTimeout = latA.measure, homeA.on, dialNodes(n1, n2), 500*time.Millisecond
+		o.Measure, o.OnHome, o.DialNode, o.ConnectTimeout = latA.measure, homeA.on, dialNodes(n1, n2), 2*time.Second
 	})
 	// b knows no relay nodes: it is on the server's relay, as a device
 	// that was asked to join there.
@@ -290,13 +481,46 @@ func TestClientFallsBackToServer(t *testing.T) {
 	}
 	waitFor(t, "a's home", func() bool { return homeA.last() == "rl_one" })
 
-	// The node comes back: asking for the peer again tries it, and the
-	// peer moves there once it has connected, not before.
+	// A second peer with the same home does not start on the node that
+	// is known to take no connection.
+	var third relay.Key
+	third[0] = 5
+	if _, err := a.EndpointVia(ctx, third, relay.Route{Home: "rl_two"}); err != nil {
+		t.Fatal(err)
+	}
+	if via, ok := a.Via(third); !ok || via != "" {
+		t.Errorf("a new peer of a node that is down starts on %q", via)
+	}
+	a.SetRoute(third, relay.Route{Home: "rl_two"})
+	if via, _ := a.Via(third); via != "" {
+		t.Errorf("a route update moved the peer to the node that is down: %q", via)
+	}
+
+	// The node comes back, slowly. Asking for the peer again makes the
+	// next attempt now; the peer stays on the server, the path that
+	// works, while that attempt is under way, and moves once the node
+	// has connected.
+	hold := make(chan struct{})
+	n2.hold.Store(&hold)
 	n2.down.Store(false)
+	before := n2.attempts.Load()
 	if again, err := a.EndpointVia(ctx, keyB, relay.Route{Home: "rl_two"}); err != nil || again != proxyAB {
 		t.Fatalf("asking again: %s %v", again, err)
 	}
-	waitFor(t, "a sends through the peer's home again", func() bool { via, _ := a.Via(keyB); return via == "rl_two" })
+	waitFor(t, "the next attempt at the node", func() bool { return n2.attempts.Load() > before })
+	if via, _ := a.Via(keyB); via != "" {
+		t.Errorf("the peer left the server for a node that has not connected: %q", via)
+	}
+	if from, ok := exchange(t, wgA, net.UDPAddrFromAddrPort(proxyAB), wgB, payload); !ok || from.AddrPort() != proxyBA {
+		t.Errorf("through the server while the node is tried: ok=%v from %v", ok, from)
+	}
+	n2.hold.Store(nil)
+	close(hold)
+	waitFor(t, "a sends through the peer's home again", func() bool {
+		viaB, _ := a.Via(keyB)
+		viaThird, _ := a.Via(third)
+		return viaB == "rl_two" && viaThird == "rl_two" && n2.srv.Stats().Sessions == 1
+	})
 
 	// A ticket the node refuses is the same to the peer: the server.
 	var other relay.Key

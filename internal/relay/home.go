@@ -55,7 +55,9 @@ func (c *Client) measureLocked() {
 }
 
 // measureLoop takes every node's latency when the first peer needs a
-// relay and every MeasureInterval while any peer is relayed.
+// relay, every MeasureInterval while any peer is relayed, and when it
+// is asked to: relaying started again, or a node has connected that a
+// sweep found still connecting.
 func (c *Client) measureLoop() {
 	for {
 		c.measure()
@@ -64,6 +66,8 @@ func (c *Client) measureLoop() {
 		case <-c.stop:
 			timer.Stop()
 			return
+		case <-c.remeasure:
+			timer.Stop()
 		case <-timer.C:
 		}
 		c.mu.Lock()
@@ -85,7 +89,10 @@ func (c *Client) measure() {
 	for _, n := range c.nodes {
 		nodes = append(nodes, n)
 	}
+	began := c.failures
 	c.mu.Unlock()
+	// In the order of their ids, so a sweep is the same every time.
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
@@ -111,25 +118,25 @@ func (c *Client) measure() {
 		c.mu.Unlock()
 		return
 	}
-	// A node that was unlisted while it was measured is not a home.
 	for id := range found {
-		if _, ok := c.nodes[id]; !ok {
+		// Not a home: a node that was unlisted while it was measured,
+		// and one that took no connection since the sweep began, whose
+		// latency is from before that.
+		if _, listed := c.nodes[id]; !listed || c.failedAt[id] > began {
 			delete(found, id)
 		}
 	}
 	c.latency = found
-	home, moved := c.rehomeLocked()
+	c.rehomeLocked()
 	c.refreshLocked()
 	c.mu.Unlock()
-	if moved {
-		c.opts.OnHome(home)
-	}
+	c.notifyHome()
 }
 
 // latencyOf is the round trip of one PING to node n: on the session
 // this device has there, or on a connection opened for it when it has
 // none. A relay keeps one session per device, so a second connection to
-// a node with a session would end that session.
+// a node with a session, or one that is being opened, would end it.
 func (c *Client) latencyOf(ctx context.Context, n Node) (time.Duration, error) {
 	if c.opts.Measure != nil {
 		return c.opts.Measure(ctx, n)
@@ -161,6 +168,7 @@ func (c *Client) latencyOf(ctx context.Context, n Node) (time.Duration, error) {
 		}
 		switch f.Type {
 		case TypePong:
+			// The only PING on this connection was the one above.
 			return time.Since(start), nil
 		case TypePing:
 			if err := WriteFrame(conn, Frame{Type: TypePong}); err != nil {
@@ -173,21 +181,23 @@ func (c *Client) latencyOf(ctx context.Context, n Node) (time.Duration, error) {
 // errNotConnected means a link's session is not up to be measured on.
 var errNotConnected = errors.New("relay: not connected")
 
-// roundTrip sends one PING on the link's session and waits for the
-// next PONG.
+// roundTrip has the link's connection send one PING and returns how
+// long its PONG took. A link that is still connecting is not measured:
+// it asks for a sweep when it has connected.
 func (l *link) roundTrip(ctx context.Context) (time.Duration, error) {
 	if !l.connected.Load() {
 		return 0, errNotConnected
 	}
-	waiter := make(chan struct{})
-	l.pong.Store(&waiter)
-	start := time.Now()
-	l.enqueue(Frame{Type: TypePing})
+	measured := make(chan time.Duration, 1)
 	select {
-	case <-waiter:
-		return time.Since(start), nil
+	case l.probe <- measured:
 	case <-ctx.Done():
-		l.pong.CompareAndSwap(&waiter, nil)
+		return 0, ctx.Err()
+	}
+	select {
+	case d := <-measured:
+		return d, nil
+	case <-ctx.Done():
 		return 0, ctx.Err()
 	}
 }

@@ -23,6 +23,8 @@ var ErrUnauthorized = errors.New("relay: node secret rejected")
 // and returns the raw frame stream. tlsCfg is the pinned configuration
 // the client uses for every server connection; HTTP/1.1 is forced
 // because Go's server only hands out hijacked connections there.
+// nodeSecret is the bearer: the node secret at the server, a ticket at
+// a relay node. All of it, the upgrade included, ends with ctx.
 func Dial(ctx context.Context, serverURL string, tlsCfg *tls.Config, nodeSecret string) (net.Conn, error) {
 	if !strings.Contains(serverURL, "://") {
 		// The enrollment state keeps the server as host:port.
@@ -51,6 +53,25 @@ func Dial(ctx context.Context, serverURL string, tlsCfg *tls.Config, nodeSecret 
 		_ = raw.Close()
 		return nil, fmt.Errorf("relay: tls handshake with %s: %w", host, err)
 	}
+	// The upgrade is part of connecting and ends with ctx like the
+	// rest: a host that completes TLS and then says nothing would
+	// otherwise hold the caller for as long as it likes.
+	release := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
+	stream, err := upgrade(ctx, conn, serverURL, nodeSecret)
+	if !release() {
+		// ctx ended meanwhile; the deadline it set must not outlive it.
+		if err == nil {
+			_ = stream.Close()
+		}
+		_ = conn.Close()
+		return nil, fmt.Errorf("relay: upgrade with %s: %w", host, ctx.Err())
+	}
+	return stream, err
+}
+
+// upgrade sends the HTTP Upgrade request on conn and returns the frame
+// stream; it closes conn when the upgrade fails.
+func upgrade(ctx context.Context, conn net.Conn, serverURL, bearer string) (net.Conn, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(serverURL, "/")+"/relay", nil)
 	if err != nil {
 		_ = conn.Close()
@@ -58,7 +79,7 @@ func Dial(ctx context.Context, serverURL string, tlsCfg *tls.Config, nodeSecret 
 	}
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", Protocol)
-	req.Header.Set("Authorization", "Bearer "+nodeSecret)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	if err := req.Write(conn); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("relay: send upgrade: %w", err)
