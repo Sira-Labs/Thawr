@@ -631,16 +631,18 @@ func (c *Client) dial(ctx context.Context, l *link) (net.Conn, error) {
 	if !ok {
 		return nil, fmt.Errorf("relay: %s is not listed any more", l.id)
 	}
+	// ConnectTimeout covers the wait for a probe too: past it the
+	// peers are better off on the server, however the time was spent.
+	ctx, cancel := context.WithTimeout(ctx, c.opts.ConnectTimeout)
+	defer cancel()
 	// No new probe starts once the link runs, so one wait is enough.
 	if probe != nil {
 		select {
 		case <-probe:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, fmt.Errorf("relay: %s: waiting for a measurement: %w", l.id, ctx.Err())
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.opts.ConnectTimeout)
-	defer cancel()
 	return c.opts.DialNode(ctx, n)
 }
 

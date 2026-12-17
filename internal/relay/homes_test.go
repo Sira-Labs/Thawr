@@ -680,6 +680,38 @@ func TestClientLinkWaitsForAProbe(t *testing.T) {
 	})
 }
 
+// TestClientProbeWaitCountsToTheConnectTimeout: a link that waits for
+// a probe gives up after ConnectTimeout in all, waiting included, and
+// its peer goes through the server.
+func TestClientProbeWaitCountsToTheConnectTimeout(t *testing.T) {
+	host := startHost(t, "sa", "sb")
+	keyA, keyB := host.keys["sa"], host.keys["sb"]
+	n1 := startNode(t, "rl_one")
+	hold := make(chan struct{})
+	n1.hold.Store(&hold)
+	defer func() { n1.hold.Store(nil); close(hold) }()
+	const timeout = 2 * time.Second
+	a := newClient(t, host, "sa", newFakeWG(t).port, func(o *relay.ClientOptions) {
+		o.DialNode, o.MeasureInterval, o.ConnectTimeout = dialNodes(n1), time.Hour, timeout
+	})
+	a.SetNodes([]relay.Node{n1.node(t, keyA, keyB)})
+	if _, err := a.EndpointVia(context.Background(), keyB, relay.Route{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the probe", func() bool { return n1.attempts.Load() == 1 })
+	var other relay.Key
+	other[0] = 7
+	began := time.Now()
+	if _, err := a.EndpointVia(context.Background(), other, relay.Route{Home: "rl_one"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the server for the new peer", func() bool { via, _ := a.Via(other); return via == "" })
+	// The probe and a fresh timeout after it would take twice as long.
+	if took := time.Since(began); took > timeout+timeout/2 {
+		t.Errorf("the peer waited %s for its home, past ConnectTimeout %s", took, timeout)
+	}
+}
+
 // TestDialEndsWithContext: a host that completes TLS and then never
 // answers the upgrade does not hold a caller past its context.
 func TestDialEndsWithContext(t *testing.T) {
