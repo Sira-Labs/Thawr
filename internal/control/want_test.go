@@ -171,3 +171,51 @@ func TestNetMapWanted(t *testing.T) {
 		t.Errorf("a2's map carries a request nobody made: %+v", nm.Peers)
 	}
 }
+
+// TestHubWantOfflineTarget: a passive peer that is offline (a reboot)
+// cannot be woken, but a request that arrives meanwhile is kept and
+// shows up in the peer's first netmap after it comes back, even when
+// the requester has stopped reporting by then. Unknown ids still record
+// nothing, and the request expires after wantTTL.
+func TestHubWantOfflineTarget(t *testing.T) {
+	env := newEnrollEnv(t, "100.64.0.0/10")
+	ctx := context.Background()
+	a, err := env.enroll(t, env.token(t, TokenRequest{}), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := env.enroll(t, env.token(t, TokenRequest{}), "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHub(t, env.st, env.clk)
+
+	// b has no stream: the request is kept, without a wake.
+	h.Want(b.Peer.ID, a.Peer.ID)
+	if !h.Wanted(b.Peer.ID, a.Peer.ID) {
+		t.Fatal("request for an offline peer was dropped")
+	}
+	// An id that names no peer is still not recorded.
+	h.Want("no-such-peer", a.Peer.ID)
+	if h.Wanted("no-such-peer", a.Peer.ID) {
+		t.Error("request recorded for an unknown peer id")
+	}
+
+	// b comes back: its first netmap asks it to reach a.
+	h.Connected(b.Peer.ID)
+	hubCfg := HubConfig{PublicKey: "HUBKEY", Address: netip.MustParseAddr("100.64.0.1"), Overlay: netip.MustParsePrefix("100.64.0.0/10")}
+	builder := NewNetMapBuilder(env.st, OwnerVisibility{}, nil, nil, hubCfg, func() int64 { return 1 }).WithWants(h)
+	nm, err := builder.Build(ctx, b.Peer.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nm.Peers) != 1 || !nm.Peers[0].Wanted || nm.Peers[0].WantSeq == 0 {
+		t.Fatalf("b's first netmap after the restart does not ask it to reach a: %+v", nm.Peers)
+	}
+
+	// The request outlives no more than wantTTL.
+	env.clk.Advance(wantTTL)
+	if h.Wanted(b.Peer.ID, a.Peer.ID) {
+		t.Error("request for the offline peer outlived wantTTL")
+	}
+}
