@@ -30,7 +30,7 @@ the connection.
 |---|---|---|---|
 | 0x01 `SEND` | client→server | destination public key | Forward payload to that peer |
 | 0x02 `RECV` | server→client | source public key | Payload from that peer |
-| 0x03 `PING` / 0x04 `PONG` | both | zero | Keepalive every 30 s; 3 missed → close |
+| 0x03 `PING` / 0x04 `PONG` | both | zero, or a number the `PONG` echoes (spec 016) | Keepalive every 30 s; 3 missed → close |
 | 0x05 `PEER_GONE` | server→client | peer key | Destination not connected or not visible (rate limited to 1/s per pair) |
 
 Server:

@@ -213,19 +213,31 @@ which one is decided per destination, as in DERP:
   and closed after 5 min without a proxy on it, exactly as the single
   connection of spec 005. A peer's proxy address on the loopback does
   not change when its home relay does.
-- **Measuring.** Latency is the round trip of one `PING` frame on a
-  fresh authenticated connection, taken for every listed relay and for
-  the server when the first peer needs a relay and every 10 min while
-  any peer is relayed. A device changes its home only for a relay that
-  is at least 20 % and 10 ms faster, so two close relays do not trade
-  places.
+- **Measuring.** Latency is the round trip of one `PING` frame, taken
+  for every listed relay when the first peer needs a relay and every
+  10 min while any peer is relayed: on the session the device has on
+  that relay, or on a connection opened for the measurement when it
+  has none (a relay keeps one session per device, so a second
+  connection would end the first). A measuring `PING` carries a number
+  in its key field, which the `PONG` echoes, so a `PONG` the relay
+  dropped on a full queue fails only that measurement and a
+  heartbeat's `PONG` ends none. The server is not measured: it is
+  the home only when no relay node answers. While its home answers the
+  sweep, a device changes its home only for a relay that is at least
+  20 % and 10 ms faster, so two close relays do not trade places. A
+  home that stops answering is lost, and the device takes the next best
+  relay, as under Falling back.
 - **Falling back.** If a device cannot connect to a peer's home relay
   within 5 s, or is refused, it sends through the server's relay
   instead and reports the path as `relay`; the server's reach request
-  brings the peer onto the server's relay, as today. If a device loses
-  its own home relay it picks the next best, the server last, and
-  reports it. A device always accepts frames on every relay it has a
-  session on, so both directions keep working while homes change.
+  brings the peer onto the server's relay, as today: a device keeps a
+  session on the server's relay for as long as it relays for a peer
+  that asked to be reached, whatever the homes are. The device goes on
+  trying the peer's home with the usual backoff and sends through it
+  again once it has connected, not before. If a device loses its own
+  home relay it picks the next best, the server last, and reports it.
+  A device always accepts frames on every relay it has a session on,
+  so both directions keep working while homes change.
 - A pair where either side lacks `relay_nodes` uses the server's relay
   in both directions.
 

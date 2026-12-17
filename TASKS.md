@@ -920,7 +920,16 @@ tree that followed. One commit each, highest severity first.
       model rows). S8-3c2 is done (2026-12-14: `thawr relay install |
       uninstall | start | stop` through `internal/svc`, with the
       systemd integration test), and with it S8-3: the relay node is
-      complete. Open: S8-4 client; the netns test in which
+      complete. S8-4 does not fit one run: S8-4a is done (2026-12-16:
+      `relay.Client` with a connection per relay, a route per peer,
+      the home choice with measuring, and falling back to the server;
+      nothing calls the new parts yet). Open: S8-4b (the daemon:
+      `relay_nodes` in `Enroll` and `Sync`, relays and `home_relay`
+      from the netmap into the client, `home_relay` in
+      `ReportEndpoints`, `client status` naming the relay, the status
+      schema and golden files), then S8-4c (the netns tests:
+      `TestStandaloneRelaySymmetricNATs`, `TestStandaloneRelayFailover`,
+      `TestStandaloneRelayServerDown`); the netns test in which
       two devices behind symmetric NATs talk through a standalone
       relay needs the client and comes with S8-4.
       - S8-2a: nothing calls `control.Relays` yet, so no behaviour
@@ -1107,6 +1116,35 @@ tree that followed. One commit each, highest severity first.
         certificate too, unlike `relay down --forget`, which keeps the
         node's fingerprint for registering again: purge is "this host
         is no relay any more".
+      - S8-4a: latency is measured on the session a device already
+        has on a relay, and on a connection of its own only where it
+        has none. The spec said "a fresh authenticated connection";
+        a relay keeps one session per device, so that connection
+        would have ended the session it was measuring beside. The
+        spec says so now.
+      - S8-4a: the server is not measured. It is the home only when
+        no relay node answers, so its latency would decide nothing.
+      - S8-4a: a peer that fell back to the server returns to its
+        home relay when that relay has connected, not when it is
+        tried: a retry that fails must not cost the pair the path
+        that works. The link to the home keeps trying with the usual
+        backoff while the peer is relayed.
+      - S8-4a: the spec's fallback needs the other side on the
+        server's relay too, and nothing said how it gets there. A
+        device now holds a session on the server's relay while it
+        relays for a peer that asked to be reached (`Route.Join`);
+        the daemon sets it from the netmap's reach request in S8-4b.
+      - S8-4a: `relay.Client` was reworked in place instead of
+        getting a second client beside it: one connection loop, and
+        without relay nodes it behaves as before (its tests are
+        unchanged).
+      - S8-4a: a measuring `PING` carries a number in its key field
+        and the relay's `PONG` echoes it (spec 005 said zero there).
+        A relay drops a `PONG` on a full queue, so pairing replies by
+        count could give a later measurement the wrong round trip. An
+        older relay answers with zero: its measurements time out and
+        it is no home, which only matters for nodes, all of which are
+        new with spec 016.
       - S8-3c2: the relay unit runs as root like the server's and the
         client's. A relay needs root only for a port below 1024 and
         its 0600 state; a unit of its own with a dedicated user and

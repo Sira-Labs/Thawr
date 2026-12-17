@@ -16,7 +16,8 @@ const (
 	TypeSend byte = 0x01
 	// TypeRecv carries a packet to the client from the peer named by Key.
 	TypeRecv byte = 0x02
-	// TypePing and TypePong are keepalives; Key is zero.
+	// TypePing and TypePong are keepalives. A PING's Key is zero, or a
+	// number the sender measures a round trip by; the PONG echoes it.
 	TypePing byte = 0x03
 	TypePong byte = 0x04
 	// TypePeerGone tells the client the destination is not connected or
