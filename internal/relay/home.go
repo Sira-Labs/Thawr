@@ -127,6 +127,13 @@ func (c *Client) measure() {
 		}
 	}
 	c.latency = found
+	// Only one sweep runs at a time, and the next begins after this:
+	// an unlisted node's mark has nothing left to invalidate.
+	for id := range c.failedAt {
+		if _, listed := c.nodes[id]; !listed {
+			delete(c.failedAt, id)
+		}
+	}
 	c.rehomeLocked()
 	c.refreshLocked()
 	c.mu.Unlock()

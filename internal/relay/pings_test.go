@@ -6,44 +6,50 @@ import (
 )
 
 // TestPingsPairPongs: a measurement is over when the PONG for its own
-// PING has come. The PONG of a heartbeat that went out before it, or of
-// a measurement that was given up, does not end it.
+// PING has come. A heartbeat's PONG, the PONG of a measurement that
+// was given up, or one that never came, does not end another.
 func TestPingsPairPongs(t *testing.T) {
 	var p pings
-	measured := make(chan time.Duration, 1)
-	p.sentPing(nil)      // a heartbeat, still unanswered
-	p.sentPing(measured) // the measurement
-	p.gotPong()          // the heartbeat's
-	select {
-	case d := <-measured:
-		t.Fatalf("a heartbeat's PONG ended the measurement after %s", d)
-	default:
+	ended := func(c chan time.Duration) bool {
+		select {
+		case <-c:
+			return true
+		default:
+			return false
+		}
 	}
-	p.gotPong()
-	select {
-	case <-measured:
-	default:
-		t.Fatal("the measurement's own PONG did not end it")
+	first, second, third := make(chan time.Duration, 1), make(chan time.Duration, 1), make(chan time.Duration, 1)
+	f1 := p.measurement(first)
+	f2 := p.measurement(second)
+	f3 := p.measurement(third)
+	for _, f := range []Frame{f1, f2, f3} {
+		if f.Type != TypePing || f.Key == (Key{}) {
+			t.Fatalf("a measurement's PING is %+v", f)
+		}
+	}
+	if f1.Key == f2.Key || f2.Key == f3.Key {
+		t.Fatal("two measurements share a number")
 	}
 
-	// Nobody waits for the first of these any more; its late PONG is
-	// not taken for the second's.
-	abandoned, second := make(chan time.Duration, 1), make(chan time.Duration, 1)
-	p.sentPing(abandoned)
-	p.sentPing(second)
-	p.gotPong()
-	select {
-	case <-second:
-		t.Fatal("the PONG of an earlier measurement ended a later one")
-	default:
+	p.gotPong(Key{}) // a heartbeat's
+	if ended(first) || ended(second) || ended(third) {
+		t.Fatal("a heartbeat's PONG ended a measurement")
 	}
-	p.gotPong()
-	select {
-	case <-second:
-	default:
-		t.Fatal("the second measurement never ended")
+	// The relay dropped the first PONG; the third's comes before the
+	// second's.
+	p.gotPong(f3.Key)
+	if ended(first) || ended(second) || !ended(third) {
+		t.Fatal("the third PONG did not end exactly the third measurement")
 	}
-	if len(p.waiting) != 0 {
-		t.Errorf("%d measurements still wait", len(p.waiting))
+	p.gotPong(f2.Key)
+	if ended(first) || !ended(second) {
+		t.Fatal("the second PONG did not end exactly the second measurement")
+	}
+	p.gotPong(f2.Key) // repeated: nobody waits for it any more
+	if ended(first) {
+		t.Fatal("a repeated PONG ended the first measurement")
+	}
+	if len(p.waiting) != 1 {
+		t.Errorf("%d measurements wait, want the first only", len(p.waiting))
 	}
 }

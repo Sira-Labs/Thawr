@@ -1138,6 +1138,13 @@ tree that followed. One commit each, highest severity first.
         getting a second client beside it: one connection loop, and
         without relay nodes it behaves as before (its tests are
         unchanged).
+      - S8-4a: a measuring `PING` carries a number in its key field
+        and the relay's `PONG` echoes it (spec 005 said zero there).
+        A relay drops a `PONG` on a full queue, so pairing replies by
+        count could give a later measurement the wrong round trip. An
+        older relay answers with zero: its measurements time out and
+        it is no home, which only matters for nodes, all of which are
+        new with spec 016.
       - S8-3c2: the relay unit runs as root like the server's and the
         client's. A relay needs root only for a port below 1024 and
         its 0600 state; a unit of its own with a dedicated user and

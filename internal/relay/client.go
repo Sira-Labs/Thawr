@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -323,8 +324,12 @@ func (c *Client) routeLocked(p *proxy, r Route) {
 		if p.via != "" || p.link.Load() == nil {
 			c.sendViaLocked(p, "")
 		}
-	case moved:
+	case !moved:
+	case p.link.Load() == nil || l.connected.Load():
 		c.sendViaLocked(p, home)
+	default:
+		// The peer keeps the route it has, which works, until its new
+		// home has connected: nodeConnected moves it then.
 	}
 	if r.Join {
 		c.ensureLocked("")
@@ -402,7 +407,6 @@ func (c *Client) SetNodes(nodes []Node) {
 			listed[n.ID] = n
 		}
 	}
-	c.nodes = listed
 	// A link to a node that is not listed any more is given up, its
 	// loop told to end. It leaves the table now, so a node that is
 	// listed again starts with a link of its own, which the old loop
@@ -421,11 +425,16 @@ func (c *Client) SetNodes(nodes []Node) {
 			delete(c.latency, id)
 		}
 	}
-	for id := range c.failedAt {
+	// An unlisted node counts as failed: a sweep that measured it
+	// before does not make it a home when it is listed again. measure
+	// forgets the entry once no sweep can hold such a sample.
+	for id := range c.nodes {
 		if _, ok := listed[id]; !ok {
-			delete(c.failedAt, id)
+			c.failures++
+			c.failedAt[id] = c.failures
 		}
 	}
+	c.nodes = listed
 	for _, p := range c.proxies {
 		if _, ok := listed[p.home]; p.home != "" && !ok {
 			p.home = ""
@@ -654,7 +663,9 @@ func (c *Client) run(ctx context.Context, l *link, cancel context.CancelFunc, do
 			c.log.Warn("relay connect failed", "relay", name, "err", err, "retry_in", delay)
 			if l.id != "" {
 				ended = c.nodeFailed(l)
-				c.notifyHome()
+				// Not from this loop, which Close waits for: OnHome
+				// may call Close.
+				go c.notifyHome()
 				if ended {
 					return
 				}
@@ -666,6 +677,10 @@ func (c *Client) run(ctx context.Context, l *link, cancel context.CancelFunc, do
 		}
 		attempt = 0
 		c.log.Info("relay connected", "relay", name)
+		// Connected before nodeConnected looks: the sweep it asks for
+		// measures the link, and a route that finds it not connected
+		// yet leaves its peer to nodeConnected.
+		l.connected.Store(true)
 		c.nodeConnected(l)
 		err = c.serve(ctx, l, conn)
 		c.log.Info("relay disconnected", "relay", name, "reason", closeReason(err))
@@ -720,13 +735,10 @@ func (c *Client) nodeFailed(l *link) bool {
 }
 
 // nodeConnected moves the peers whose home is l, and that were sent
-// through the server while it took no connection, to it, and has the
-// node measured: a sweep that ran while it was still connecting has no
-// latency for it.
+// elsewhere while it took no connection or was still connecting, to
+// it, and has a node measured: a sweep that ran while it was still
+// connecting has no latency for it.
 func (c *Client) nodeConnected(l *link) {
-	if l.id == "" {
-		return
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.links[l.id] != l {
@@ -739,7 +751,9 @@ func (c *Client) nodeConnected(l *link) {
 		}
 	}
 	c.refreshLocked()
-	c.sweepSoon()
+	if l.id != "" {
+		c.sweepSoon()
+	}
 }
 
 // idleLocked reports whether the link has been without use for
@@ -768,58 +782,66 @@ func (c *Client) stopIfIdle(l *link) bool {
 	return true
 }
 
-// pings pairs the PONGs of one connection with the PINGs they answer.
-// A PONG carries nothing that says which PING it is for, but they come
-// back in the order the PINGs went out, and one goroutine writes every
-// PING: so the nth PONG answers the nth PING, and a measurement is
-// over when the PONG with its PING's number has come, not when any
-// PONG has, which may be a heartbeat's.
+// pings pairs the PONGs of one connection with the measurements whose
+// PINGs they answer. A measurement's PING carries a number of its own in
+// Key, which the PONG echoes; a heartbeat's carries zero. A relay that
+// drops a PONG on a full queue therefore only fails that measurement:
+// it shifts no later pairing, and a heartbeat's PONG ends none.
 type pings struct {
-	mu        sync.Mutex
-	sent, got uint64
-	waiting   []pingWaiter
+	mu      sync.Mutex
+	last    uint64
+	waiting map[Key]pingWaiter
 }
 
 type pingWaiter struct {
-	nth   uint64
 	start time.Time
 	done  chan time.Duration
 }
 
-// sentPing counts a PING that is about to be written; done, when not
-// nil, is told the round trip of this one.
-func (p *pings) sentPing(done chan time.Duration) {
+// pingWaitLimit is how long a measurement's PING is waited for at most;
+// past it its PONG is taken as lost. The measurement itself gave up
+// long before, after ConnectTimeout.
+const pingWaitLimit = time.Minute
+
+// measurement returns the PING of a new measurement, whose round trip
+// done is told once its PONG has come.
+func (p *pings) measurement(done chan time.Duration) Frame {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.sent++
-	if done != nil {
-		p.waiting = append(p.waiting, pingWaiter{nth: p.sent, start: time.Now(), done: done})
+	now := time.Now()
+	if p.waiting == nil {
+		p.waiting = make(map[Key]pingWaiter)
 	}
+	for k, w := range p.waiting {
+		if now.Sub(w.start) > pingWaitLimit {
+			delete(p.waiting, k)
+		}
+	}
+	p.last++
+	var k Key
+	binary.BigEndian.PutUint64(k[len(k)-8:], p.last)
+	p.waiting[k] = pingWaiter{start: now, done: done}
+	return Frame{Type: TypePing, Key: k}
 }
 
-// gotPong counts a PONG and answers the measurements it completes.
-func (p *pings) gotPong() {
+// gotPong answers the measurement whose PING carried k, if one waits.
+func (p *pings) gotPong(k Key) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.got++
-	kept := p.waiting[:0]
-	for _, w := range p.waiting {
-		if w.nth > p.got {
-			kept = append(kept, w)
-			continue
-		}
-		select {
-		case w.done <- time.Since(w.start):
-		default:
-		}
+	w, ok := p.waiting[k]
+	if !ok {
+		return
 	}
-	p.waiting = kept
+	delete(p.waiting, k)
+	select {
+	case w.done <- time.Since(w.start):
+	default:
+	}
 }
 
 // serve runs one connection: writer, pinger, idle check and the reader
 // in this goroutine.
 func (c *Client) serve(ctx context.Context, l *link, conn net.Conn) error {
-	l.connected.Store(true)
 	defer l.connected.Store(false)
 	done := make(chan struct{})
 	var once sync.Once
@@ -839,12 +861,8 @@ func (c *Client) serve(ctx context.Context, l *link, conn net.Conn) error {
 				stop()
 				return
 			case f = <-l.out:
-				if f.Type == TypePing {
-					seen.sentPing(nil)
-				}
 			case measured := <-l.probe:
-				f = Frame{Type: TypePing}
-				seen.sentPing(measured)
+				f = seen.measurement(measured)
 			}
 			if err := WriteFrame(conn, f); err != nil {
 				stop()
@@ -886,10 +904,10 @@ func (c *Client) serve(ctx context.Context, l *link, conn net.Conn) error {
 		case TypeRecv:
 			c.deliver(f)
 		case TypePing:
-			l.enqueue(Frame{Type: TypePong})
+			l.enqueue(Frame{Type: TypePong, Key: f.Key})
 		case TypePong:
 			missed.Store(0)
-			seen.gotPong()
+			seen.gotPong(f.Key)
 		case TypePeerGone:
 			c.log.Debug("relay: peer gone", "peer", fingerprint(f.Key))
 		}

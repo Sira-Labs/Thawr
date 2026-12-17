@@ -218,7 +218,10 @@ which one is decided per destination, as in DERP:
   10 min while any peer is relayed: on the session the device has on
   that relay, or on a connection opened for the measurement when it
   has none (a relay keeps one session per device, so a second
-  connection would end the first). The server is not measured: it is
+  connection would end the first). A measuring `PING` carries a number
+  in its key field, which the `PONG` echoes, so a `PONG` the relay
+  dropped on a full queue fails only that measurement and a
+  heartbeat's `PONG` ends none. The server is not measured: it is
   the home only when no relay node answers. A device changes its home
   only for a relay that is at least 20 % and 10 ms faster, so two
   close relays do not trade places.

@@ -210,7 +210,9 @@ func (sess *session) reader() error {
 				return err
 			}
 		case TypePing:
-			sess.enqueue(Frame{Type: TypePong})
+			// The PONG echoes Key: a measurement's PING carries its
+			// number there.
+			sess.enqueue(Frame{Type: TypePong, Key: f.Key})
 		case TypePong:
 			sess.missed.Store(0)
 		default:
