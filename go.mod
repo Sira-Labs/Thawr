@@ -1,6 +1,6 @@
 module github.com/sira-labs/thawr
 
-go 1.26.8
+go 1.26.12
 
 require (
 	github.com/google/nftables v0.3.0
