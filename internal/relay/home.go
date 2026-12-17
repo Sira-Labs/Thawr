@@ -148,13 +148,28 @@ func (c *Client) latencyOf(ctx context.Context, n Node) (time.Duration, error) {
 	if c.opts.Measure != nil {
 		return c.opts.Measure(ctx, n)
 	}
+	// The check and the mark are one step: a link started after it
+	// waits for this probe to end before it dials.
 	c.mu.Lock()
 	l := c.links[n.ID]
 	live := l != nil && l.running
+	var probed chan struct{}
+	if !live {
+		probed = make(chan struct{})
+		c.probing[n.ID] = probed
+	}
 	c.mu.Unlock()
 	if live {
 		return l.roundTrip(ctx)
 	}
+	defer func() {
+		c.mu.Lock()
+		if c.probing[n.ID] == probed {
+			delete(c.probing, n.ID)
+		}
+		c.mu.Unlock()
+		close(probed)
+	}()
 	conn, err := c.opts.DialNode(ctx, n)
 	if err != nil {
 		return 0, err

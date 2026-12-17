@@ -167,6 +167,10 @@ type Client struct {
 	// before that says nothing about the node now.
 	failures uint64
 	failedAt map[string]uint64
+	// probing holds, per node, the end of a measurement on a
+	// connection of its own: the node's link waits for it before it
+	// dials, as the relay would end one session for the other.
+	probing map[string]chan struct{}
 	// stop ends the measuring loop; remeasure asks it for a sweep now.
 	stop      chan struct{}
 	remeasure chan struct{}
@@ -211,7 +215,7 @@ type link struct {
 func NewClient(opts ClientOptions) *Client {
 	opts = opts.withDefaults()
 	return &Client{opts: opts, log: opts.Logger, proxies: map[Key]*proxy{}, releasing: map[Key]*time.Timer{},
-		links: map[string]*link{}, nodes: map[string]Node{}, latency: map[string]time.Duration{}, failedAt: map[string]uint64{},
+		links: map[string]*link{}, nodes: map[string]Node{}, latency: map[string]time.Duration{}, failedAt: map[string]uint64{}, probing: map[string]chan struct{}{},
 		stop: make(chan struct{}), remeasure: make(chan struct{}, 1)}
 }
 
@@ -622,9 +626,18 @@ func (c *Client) dial(ctx context.Context, l *link) (net.Conn, error) {
 	}
 	c.mu.Lock()
 	n, ok := c.nodes[l.id]
+	probe := c.probing[l.id]
 	c.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("relay: %s is not listed any more", l.id)
+	}
+	// No new probe starts once the link runs, so one wait is enough.
+	if probe != nil {
+		select {
+		case <-probe:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.opts.ConnectTimeout)
 	defer cancel()

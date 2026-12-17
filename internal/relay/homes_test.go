@@ -648,6 +648,38 @@ func TestClientLeavesTheOldNodeOfAMovingPeer(t *testing.T) {
 	}
 }
 
+// TestClientLinkWaitsForAProbe: a node's link does not dial while a
+// measurement holds a connection of its own to the node; the relay
+// keeps one session per device, and the later one would end the other.
+func TestClientLinkWaitsForAProbe(t *testing.T) {
+	host := startHost(t, "sa", "sb")
+	keyA, keyB := host.keys["sa"], host.keys["sb"]
+	n1 := startNode(t, "rl_one")
+	hold := make(chan struct{})
+	n1.hold.Store(&hold)
+	a := newClient(t, host, "sa", newFakeWG(t).port, func(o *relay.ClientOptions) {
+		o.DialNode, o.MeasureInterval = dialNodes(n1), time.Hour
+	})
+	a.SetNodes([]relay.Node{n1.node(t, keyA, keyB)})
+	// On the server: the sweep this starts probes rl_one on its own
+	// connection, which waits at the node.
+	if _, err := a.EndpointVia(context.Background(), keyB, relay.Route{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the probe", func() bool { return n1.attempts.Load() == 1 })
+	a.SetRoute(keyB, relay.Route{Home: "rl_one"})
+	time.Sleep(200 * time.Millisecond)
+	if got := n1.attempts.Load(); got != 1 {
+		t.Fatalf("%d connections to the node while the probe held one", got)
+	}
+	n1.hold.Store(nil)
+	close(hold)
+	waitFor(t, "the link after the probe", func() bool {
+		via, _ := a.Via(keyB)
+		return n1.attempts.Load() == 2 && via == "rl_one" && n1.srv.Stats().Sessions == 1
+	})
+}
+
 // TestDialEndsWithContext: a host that completes TLS and then never
 // answers the upgrade does not hold a caller past its context.
 func TestDialEndsWithContext(t *testing.T) {
