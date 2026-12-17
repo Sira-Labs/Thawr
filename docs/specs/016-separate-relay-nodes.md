@@ -222,9 +222,11 @@ which one is decided per destination, as in DERP:
   in its key field, which the `PONG` echoes, so a `PONG` the relay
   dropped on a full queue fails only that measurement and a
   heartbeat's `PONG` ends none. The server is not measured: it is
-  the home only when no relay node answers. A device changes its home
-  only for a relay that is at least 20 % and 10 ms faster, so two
-  close relays do not trade places.
+  the home only when no relay node answers. While its home answers the
+  sweep, a device changes its home only for a relay that is at least
+  20 % and 10 ms faster, so two close relays do not trade places. A
+  home that stops answering is lost, and the device takes the next best
+  relay, as under Falling back.
 - **Falling back.** If a device cannot connect to a peer's home relay
   within 5 s, or is refused, it sends through the server's relay
   instead and reports the path as `relay`; the server's reach request

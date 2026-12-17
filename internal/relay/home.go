@@ -178,7 +178,7 @@ func (c *Client) latencyOf(ctx context.Context, n Node) (time.Duration, error) {
 			// The only PING on this connection was the one above.
 			return time.Since(start), nil
 		case TypePing:
-			if err := WriteFrame(conn, Frame{Type: TypePong}); err != nil {
+			if err := WriteFrame(conn, Frame{Type: TypePong, Key: f.Key}); err != nil {
 				return 0, err
 			}
 		}

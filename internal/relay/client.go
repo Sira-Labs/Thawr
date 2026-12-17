@@ -436,8 +436,16 @@ func (c *Client) SetNodes(nodes []Node) {
 	}
 	c.nodes = listed
 	for _, p := range c.proxies {
-		if _, ok := listed[p.home]; p.home != "" && !ok {
+		_, homeListed := listed[p.home]
+		_, viaListed := listed[p.via]
+		switch {
+		case p.home != "" && !homeListed:
 			p.home = ""
+			c.sendViaLocked(p, "")
+		case p.via != "" && !viaListed:
+			// A peer whose listed home is still connecting, sent
+			// meanwhile through a node that went: the server until
+			// the home has connected.
 			c.sendViaLocked(p, "")
 		}
 	}
@@ -716,8 +724,11 @@ func (c *Client) nodeFailed(l *link) bool {
 		return true
 	}
 	l.down = true
+	// Also the peers whose home it is and which still go through
+	// another node while it is tried: that node may not reach them
+	// any more. They keep l as their home, and return when it connects.
 	for _, p := range c.proxies {
-		if p.via == l.id {
+		if p.via == l.id || (p.home == l.id && p.via != "") {
 			c.sendViaLocked(p, "")
 			c.log.Info("relay node unreachable; peer sent through the server", "relay", l.id, "peer", fingerprint(p.key))
 		}
@@ -847,6 +858,10 @@ func (c *Client) serve(ctx context.Context, l *link, conn net.Conn) error {
 	var once sync.Once
 	stop := func() { once.Do(func() { close(done); _ = conn.Close() }) }
 	defer stop()
+	// A reader or writer blocked on the connection does not see ctx:
+	// closing it ends both when the link is given up or the client
+	// closes.
+	defer context.AfterFunc(ctx, stop)()
 	var (
 		missed atomic.Int32
 		seen   pings

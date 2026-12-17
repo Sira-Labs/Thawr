@@ -607,6 +607,47 @@ func TestClientKeepsItsRouteUntilTheNewHomeConnects(t *testing.T) {
 	waitFor(t, "the peer on its new home", func() bool { via, _ := a.Via(keyB); return via == "rl_two" })
 }
 
+// TestClientLeavesTheOldNodeOfAMovingPeer: a peer whose new home is
+// still connecting goes through its old home meanwhile, and through
+// the server once the new home refuses it or the old one is unlisted.
+func TestClientLeavesTheOldNodeOfAMovingPeer(t *testing.T) {
+	host := startHost(t, "sa", "sb")
+	keyA, keyB := host.keys["sa"], host.keys["sb"]
+	n1, n2, n3 := startNode(t, "rl_one"), startNode(t, "rl_two"), startNode(t, "rl_three")
+	n2.down.Store(true)
+	lat := &fixedLatency{lat: map[string]time.Duration{}}
+	a := newClient(t, host, "sa", newFakeWG(t).port, func(o *relay.ClientOptions) {
+		o.Measure, o.DialNode = lat.measure, dialNodes(n1, n2, n3)
+	})
+	one, two, three := n1.node(t, keyA, keyB), n2.node(t, keyA, keyB), n3.node(t, keyA, keyB)
+	a.SetNodes([]relay.Node{one, two, three})
+	if _, err := a.EndpointVia(context.Background(), keyB, relay.Route{Home: "rl_one"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the peer on rl_one", func() bool { via, _ := a.Via(keyB); return via == "rl_one" && n1.srv.Stats().Sessions == 1 })
+
+	// The new home refuses: the peer leaves rl_one for the server.
+	a.SetRoute(keyB, relay.Route{Home: "rl_two"})
+	waitFor(t, "the server after the new home failed", func() bool { via, _ := a.Via(keyB); return via == "" })
+
+	// Back on rl_one, then on the way to a node that is still
+	// connecting when rl_one is unlisted.
+	a.SetRoute(keyB, relay.Route{Home: "rl_one"})
+	waitFor(t, "the peer on rl_one again", func() bool { via, _ := a.Via(keyB); return via == "rl_one" })
+	hold := make(chan struct{})
+	n3.hold.Store(&hold)
+	defer func() { n3.hold.Store(nil); close(hold) }()
+	a.SetRoute(keyB, relay.Route{Home: "rl_three"})
+	waitFor(t, "the attempt at rl_three", func() bool { return n3.attempts.Load() == 1 })
+	if via, _ := a.Via(keyB); via != "rl_one" {
+		t.Fatalf("while rl_three connects the peer goes through %q", via)
+	}
+	a.SetNodes([]relay.Node{two, three})
+	if via, _ := a.Via(keyB); via != "" {
+		t.Errorf("after rl_one was unlisted the peer goes through %q", via)
+	}
+}
+
 // TestDialEndsWithContext: a host that completes TLS and then never
 // answers the upgrade does not hold a caller past its context.
 func TestDialEndsWithContext(t *testing.T) {
