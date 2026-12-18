@@ -145,6 +145,7 @@ func Enroll(ctx context.Context, opts Options) (State, error) {
 		ClientVersion: opts.Version,
 		Name:          opts.Name,
 		Ipv6:          opts.IPv6(),
+		RelayNodes:    true,
 	})
 	if err != nil {
 		return State{}, fmt.Errorf("client: enroll: %w", err)

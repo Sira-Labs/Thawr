@@ -14,6 +14,7 @@ import (
 
 	"github.com/sira-labs/thawr/internal/control"
 	"github.com/sira-labs/thawr/internal/control/path"
+	"github.com/sira-labs/thawr/internal/relay"
 	"github.com/sira-labs/thawr/internal/wg"
 )
 
@@ -27,6 +28,9 @@ type Status struct {
 	WireGuard WGStatus     `json:"wireguard"`
 	NAT       NATStatus    `json:"nat"`
 	Relay     RelayStatus  `json:"relay"`
+	// HomeRelay names the relay node this device keeps its session on;
+	// empty is the server's relay (spec 016).
+	HomeRelay string `json:"home_relay"`
 	// Filter reports the receiver-side policy filter when the device
 	// supports one.
 	Filter *FilterStatus `json:"filter,omitempty"`
@@ -184,6 +188,9 @@ type PeerStatus struct {
 	// hub); PathEndpoint is the address a direct path uses.
 	Path         string `json:"path"`
 	PathEndpoint string `json:"path_endpoint"`
+	// Relay names the relay node a relayed peer is sent through;
+	// absent for the server's relay and for a peer not relayed.
+	Relay string `json:"relay,omitempty"`
 	// Probes counts candidates tried since the peer appeared.
 	Probes             int         `json:"probes"`
 	EndpointCandidates []Candidate `json:"endpoint_candidates"`
@@ -243,6 +250,12 @@ func (d *Daemon) Status(ctx context.Context) Status {
 	st.NAT = natStatus(d.selfAddrs, d.selfEndpoints, d.selfSymmetric)
 	d.pmu.Unlock()
 	st.Relay = RelayStatus{Connected: d.relay.Connected(), Peers: d.relay.Peers()}
+	if home := d.home(); home != "" {
+		st.HomeRelay = home
+		if nm != nil {
+			st.HomeRelay = nm.relayName(home)
+		}
+	}
 	st.DNS = d.dnsStatus()
 	stats := map[string]wg.PeerStats{}
 	if dev != nil {
@@ -306,6 +319,13 @@ func (d *Daemon) Status(ctx context.Context) Status {
 			ps.Path, ps.Probes = string(state), probes
 			if ep.IsValid() {
 				ps.PathEndpoint = ep.String()
+			}
+		}
+		if ps.Path == string(path.Relay) {
+			if k, err := wg.ParseKey(p.PublicKey); err == nil {
+				if via, ok := d.relay.Via(relay.Key(k)); ok {
+					ps.Relay = nm.relayName(via)
+				}
 			}
 		}
 		for _, a := range p.AllowedIPs {

@@ -16,10 +16,13 @@ type endpointReport struct {
 	Endpoints  []control.Endpoint
 	Symmetric  bool
 	ListenPort int
+	// HomeRelay is the relay node this device keeps its session on;
+	// empty is the server's relay (spec 016).
+	HomeRelay string
 }
 
 func (r endpointReport) equal(o endpointReport) bool {
-	if r.Symmetric != o.Symmetric || r.ListenPort != o.ListenPort || len(r.Endpoints) != len(o.Endpoints) {
+	if r.Symmetric != o.Symmetric || r.ListenPort != o.ListenPort || r.HomeRelay != o.HomeRelay || len(r.Endpoints) != len(o.Endpoints) {
 		return false
 	}
 	for i := range r.Endpoints {
@@ -139,14 +142,14 @@ func (d *Daemon) reportLoop(ctx context.Context, client thawrv1.ControlClient) {
 			lastSTUN = now
 			lastLocal = local
 		}
-		rep := endpointReport{ListenPort: d.state.ListenPort, Symmetric: symmetric}
+		rep := endpointReport{ListenPort: d.state.ListenPort, Symmetric: symmetric, HomeRelay: d.home()}
 		for _, ap := range local {
 			rep.Endpoints = append(rep.Endpoints, control.Endpoint{Addr: ap, Kind: control.EndpointLocal})
 		}
 		rep.Endpoints = append(rep.Endpoints, reflexive...)
 		d.setSelf(local, symmetric, rep.Endpoints)
 		if shouldSend(last, rep, lastSent, now, d.opts.EndpointInterval) {
-			req := &thawrv1.EndpointReport{ListenPort: uint32(d.state.ListenPort), Symmetric: symmetric} //nolint:gosec // port is 1-65535
+			req := &thawrv1.EndpointReport{ListenPort: uint32(d.state.ListenPort), Symmetric: symmetric, HomeRelay: rep.HomeRelay} //nolint:gosec // port is 1-65535
 			for _, e := range rep.Endpoints {
 				req.Endpoints = append(req.Endpoints, &thawrv1.Endpoint{Addr: e.Addr.String(), Kind: thawrv1.EndpointKind(e.Kind)}) //nolint:gosec // kinds 1-3 map 1:1 onto the proto enum
 			}
@@ -164,6 +167,7 @@ func (d *Daemon) reportLoop(ctx context.Context, client thawrv1.ControlClient) {
 		case <-ctx.Done():
 			return
 		case <-poll.C:
+		case <-d.reportWake:
 		}
 	}
 }

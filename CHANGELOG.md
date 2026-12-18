@@ -107,6 +107,16 @@ when one exists, and GitHub's generated notes otherwise.
   socket is now `/var/run/thawr-relay/relay.sock`, in a directory of
   its own, so that a client service stopping on the same host does not
   remove it.
+- Clients use relay nodes (spec 016). A client says it can in `Enroll`
+  and `Sync`, takes the online relay nodes and its tickets from the
+  netmap, measures them while it relays, keeps its session on the
+  fastest one (its home relay, the server's relay when no node
+  answers) and reports it with its endpoints. A relayed peer is sent
+  through that peer's home relay, and through the server's relay while
+  the peer's home cannot be reached. `client status` shows
+  `relay (riyadh-1)` for a peer relayed through a node; `--json` adds
+  `relay` per peer and `home_relay` (relay names, empty for the
+  server's relay).
 
 - Admin UI: a "Relays" table under the peers table lists the
   registered relay nodes with URL, online or offline since, sessions,

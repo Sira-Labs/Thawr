@@ -31,6 +31,7 @@ func statusFixture() client.Status {
 		WireGuard: client.WGStatus{Backend: "kernel", Interface: "thawr0", ListenPort: 41820},
 		NAT:       client.NATStatus{Type: client.NATCone, Reflexive: []string{"203.0.113.9:41820"}, Local: []string{"192.168.1.20:41820"}},
 		Relay:     client.RelayStatus{Connected: true, Peers: 1},
+		HomeRelay: "riyadh-1",
 		Filter:    &client.FilterStatus{Rules: 3, Drops: 12, Dropped5m: 0, Flows: 2},
 		DNS:       &client.DNSStatus{Listen: "100.64.0.7:53", State: client.DNSServing, Method: "resolved", Names: 6},
 		Hub: &client.PeerStatus{Name: "hub", IPv4: "100.64.0.1", Kind: "server", Online: true, PublicKey: "HUB=", Path: "direct",
@@ -38,7 +39,7 @@ func statusFixture() client.Status {
 		Peers: []client.PeerStatus{
 			{Name: "homelab-nas", IPv4: "100.64.0.3", Kind: "server", Online: true, PublicKey: "NAS=", Path: "direct", PathEndpoint: "198.51.100.4:51820",
 				Probes: 1, EndpointCandidates: []client.Candidate{{Addr: "198.51.100.4:51820", Kind: "reflexive"}}, LastHandshakeAt: at(12 * time.Second), RxBytes: 1_234_000, TxBytes: 340_000},
-			{Name: "build-box", IPv4: "100.64.0.9", Kind: "agent", Online: true, PublicKey: "BLD=", Path: "relay",
+			{Name: "build-box", IPv4: "100.64.0.9", Kind: "agent", Online: true, PublicKey: "BLD=", Path: "relay", Relay: "riyadh-1",
 				Probes: 3, EndpointCandidates: []client.Candidate{{Addr: "10.0.0.5:41820", Kind: "local"}}, LastHandshakeAt: at(3 * time.Minute)},
 			{Name: "alice-phone", IPv4: "100.64.0.21", Kind: "human", Owner: "alice", Online: false, PublicKey: "PHN=", Path: client.PathHub,
 				EndpointCandidates: []client.Candidate{}},

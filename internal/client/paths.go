@@ -34,8 +34,12 @@ type peerPath struct {
 	reach bool
 	// wanted and wantSeq are the netmap's last request for the peer; a
 	// new request is acted on once (specs 004, 005).
-	wanted   bool
-	wantSeq  uint64
+	wanted  bool
+	wantSeq uint64
+	// route is where the relay client sends the peer when it is
+	// relayed: the peer's home relay, and the server's relay too while
+	// the peer asks to be reached (spec 016).
+	route    relay.Route
 	steps    int
 	state    path.State
 	endpoint netip.AddrPort
@@ -123,6 +127,11 @@ func (d *Daemon) syncPaths(ctx context.Context, nm NetMap, cfg wg.Config) error 
 			pp.reach = true
 		}
 		pp.wanted, pp.wantSeq = p.Wanted, p.WantSeq
+		if r := (relay.Route{Home: p.HomeRelay, Join: p.Wanted}); r != pp.route {
+			pp.route = r
+			// Only a peer that is relayed has a proxy to move.
+			d.relay.SetRoute(relay.Key(key), r)
+		}
 	}
 	for id, pp := range d.paths {
 		if !seen[id] {
@@ -245,7 +254,7 @@ func (d *Daemon) pathTick(ctx context.Context) {
 		case path.ActSink:
 			d.setPeerEndpoint(ctx, dev, pp, pp.sink.endpoint(), false)
 		case path.ActRelay:
-			ep, err := d.relay.Endpoint(ctx, relay.Key(pp.key))
+			ep, err := d.relay.EndpointVia(ctx, relay.Key(pp.key), pp.route)
 			if err != nil {
 				d.log.Warn("relay proxy", "peer", pp.name, "err", err)
 				d.setPeerEndpoint(ctx, dev, pp, pp.sink.endpoint(), false)
