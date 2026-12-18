@@ -266,6 +266,18 @@ func TestDaemonRenewsRelayTicketsFromKeepalives(t *testing.T) {
 	if got != gen {
 		t.Errorf("generation %d -> %d: the ticket came with a netmap, not a keepalive", gen, got)
 	}
+
+	// A reapply (a lock or pin change) starts from the offered netmap
+	// and keeps the renewed ticket.
+	if err := d.reapply(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	after := string(d.netmap.Relays[0].Ticket)
+	d.mu.Unlock()
+	if after == first {
+		t.Error("a reapply brought back the ticket the keepalive replaced")
+	}
 }
 
 // TestNetMapRelaysFromProto: the netmap's relay nodes and a peer's home
