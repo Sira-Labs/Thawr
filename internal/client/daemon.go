@@ -187,6 +187,15 @@ type Daemon struct {
 	selfEndpoints []control.Endpoint
 	pathWake      chan struct{}
 	relay         *relay.Client
+	// homeMu guards homeRelay, the relay node this device keeps its
+	// session on as the relay client last said ("" is the server's).
+	// It is apart from mu: the relay client reports from within
+	// SetNodes, which apply calls.
+	homeMu    sync.Mutex
+	homeRelay string
+	// reportWake has the endpoint report go out now, not at the next
+	// poll: a new home relay changes where peers send.
+	reportWake chan struct{}
 
 	// drops samples the filter's drop counter for the 5-minute window.
 	drops *dropWindow
@@ -309,10 +318,19 @@ func NewDaemon(opts DaemonOptions) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Daemon{opts: opts, log: log, state: st, overlay: overlay.Masked(), selfIP: selfIP, key: key, pins: pins, lockKey: lockKey,
+	d := &Daemon{opts: opts, log: log, state: st, overlay: overlay.Masked(), selfIP: selfIP, key: key, pins: pins, lockKey: lockKey,
 		instance: lk, advertise: advertise,
-		mapCh: make(chan NetMap, 16), paths: map[string]*peerPath{}, pathWake: make(chan struct{}, 1), relay: relay.NewClient(ro),
-		drops: newDropWindow(5 * time.Minute)}, nil
+		mapCh: make(chan NetMap, 16), paths: map[string]*peerPath{}, pathWake: make(chan struct{}, 1), reportWake: make(chan struct{}, 1),
+		drops: newDropWindow(5 * time.Minute)}
+	onHome := ro.OnHome
+	ro.OnHome = func(id string) {
+		d.setHomeRelay(id)
+		if onHome != nil {
+			onHome(id)
+		}
+	}
+	d.relay = relay.NewClient(ro)
+	return d, nil
 }
 
 // ParseAdvertised validates the prefixes a device advertises: canonical
@@ -592,7 +610,7 @@ func (d *Daemon) syncOnce(ctx context.Context) error {
 		lockKey = d.lockKey.Public().String()
 	}
 	d.mu.Unlock()
-	stream, err := client.Sync(streamCtx, &thawrv1.SyncRequest{Generation: d.generation(), ClientVersion: d.opts.Version, LockKey: lockKey, Ipv6: d.opts.IPv6()})
+	stream, err := client.Sync(streamCtx, &thawrv1.SyncRequest{Generation: d.generation(), ClientVersion: d.opts.Version, LockKey: lockKey, Ipv6: d.opts.IPv6(), RelayNodes: true})
 	if err != nil {
 		return fmt.Errorf("sync: %w", err)
 	}
@@ -631,6 +649,7 @@ func (d *Daemon) syncOnce(ctx context.Context) error {
 		d.lastMessage = d.opts.Now()
 		d.mu.Unlock()
 		if msg.GetKeepalive() {
+			d.refreshRelays(NetMapFromProto(msg, d.opts.Now()).Relays)
 			continue
 		}
 		if err := d.apply(ctx, NetMapFromProto(msg, d.opts.Now()), true); err != nil {
@@ -767,6 +786,10 @@ func (d *Daemon) applyLocked(ctx context.Context, nm NetMap, cache bool) error {
 	d.mu.Lock()
 	d.netmap = &nm
 	d.mu.Unlock()
+	// Before the paths: a route names its home by id, and the relay
+	// client sends a peer whose home it does not know through the
+	// server.
+	d.relay.SetNodes(d.relayNodes(nm, now))
 	if err := d.syncPaths(ctx, nm, cfg); err != nil {
 		d.log.Warn("path state", "err", err)
 	}

@@ -39,13 +39,15 @@ type controlPlane struct {
 	endpoints *control.EndpointTable
 	paths     *control.PathTable
 	relay     *relay.Server
-	lock      *control.LockService
-	routes    *control.RoutesService
-	users     *control.Users
-	admin     control.Principal
-	ts        *httptest.Server
-	fp        string
-	hubKey    wg.Key
+	// relays is the relay node registry; nil unless cpOptions.relays.
+	relays *control.Relays
+	lock   *control.LockService
+	routes *control.RoutesService
+	users  *control.Users
+	admin  control.Principal
+	ts     *httptest.Server
+	fp     string
+	hubKey wg.Key
 }
 
 // cpOptions tune the test control plane.
@@ -56,6 +58,11 @@ type cpOptions struct {
 	// loads so the policy may name them.
 	policy string
 	users  []string
+	// relays serves standalone relay nodes: tickets in the netmap and
+	// home relays in endpoint reports (spec 016).
+	relays bool
+	// relaysNow is the relay registry's clock; nil is time.Now.
+	relaysNow func() time.Time
 }
 
 func newControlPlane(t *testing.T, mods ...func(*cpOptions)) *controlPlane {
@@ -110,9 +117,23 @@ func newControlPlane(t *testing.T, mods ...func(*cpOptions)) *controlPlane {
 	hubCfg := control.HubConfig{PublicKey: hubKey.PublicKey().String(), Endpoint: "127.0.0.1:51820", Address: netip.MustParseAddr("100.64.0.1"), Overlay: overlay,
 		STUNAddrs: []string{"127.0.0.1:3478", "127.0.0.1:3479"}}
 	builder := control.NewNetMapBuilder(st, cpo.visibility, endpoints, hub, hubCfg, hub.Generation)
+	var (
+		relays    *control.Relays
+		relayDeps *api.RelayDeps
+	)
+	if cpo.relays {
+		now := cpo.relaysNow
+		if now == nil {
+			now = time.Now
+		}
+		relays = control.NewRelays(st, now, quiet).WithNotifier(hub)
+		builder = builder.WithRelayTickets(relays)
+		relayDeps = &api.RelayDeps{Relays: relays, NetMaps: builder, Sync: hub, Peers: control.NewKeyVisibility(st, cpo.visibility, hub.Generation), Version: "v0.9.0"}
+	}
 	grpcSrv, err := api.NewGRPC(api.GRPCDeps{
 		Enroller: enroller, Hub: api.HubInfo{PublicKey: hubCfg.PublicKey, Endpoint: hubCfg.Endpoint, Overlay: overlay}, Logger: quiet,
 		NodeAuth: registry, NetMaps: builder, Sync: hub, Peers: registry, Endpoints: endpoints, Paths: paths, Version: "v0.9.0", Lock: lockSvc, Routes: routesSvc,
+		Relay: relayDeps,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +149,7 @@ func newControlPlane(t *testing.T, mods ...func(*cpOptions)) *controlPlane {
 	ts.TLS = &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{"h2", "http/1.1"}}
 	ts.StartTLS()
 	t.Cleanup(ts.Close)
-	return &controlPlane{t: t, st: st, hub: hub, registry: registry, tokens: control.NewTokens(st, time.Now, quiet), endpoints: endpoints, paths: paths, relay: relaySrv, lock: lockSvc, routes: routesSvc, users: users,
+	return &controlPlane{t: t, st: st, hub: hub, registry: registry, tokens: control.NewTokens(st, time.Now, quiet), endpoints: endpoints, paths: paths, relay: relaySrv, relays: relays, lock: lockSvc, routes: routesSvc, users: users,
 		admin: control.Principal{UserID: admin.ID, Name: admin.Name, Role: admin.Role}, ts: ts, fp: Fingerprint(ts.Certificate().Raw), hubKey: hubKey}
 }
 

@@ -5,7 +5,7 @@
   "description": "Document served on the client's local socket (GET /status) and printed by `thawr client status --json`. Fields are only ever added.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "self", "server", "wireguard", "nat", "relay", "peers", "held", "lock", "routes", "exit_node", "advertised", "retrieved_at"],
+  "required": ["version", "self", "server", "wireguard", "nat", "relay", "home_relay", "peers", "held", "lock", "routes", "exit_node", "advertised", "retrieved_at"],
   "properties": {
     "version": { "type": "string", "description": "Client binary version." },
     "self": {
@@ -56,6 +56,7 @@
         "local": { "type": "array", "items": { "type": "string" } }
       }
     },
+    "home_relay": { "type": "string", "description": "Name of the relay node this device keeps its session on; empty for the server's relay (spec 016)." },
     "relay": {
       "type": "object",
       "additionalProperties": false,
@@ -192,6 +193,7 @@
         "public_key": { "type": "string" },
         "path": { "type": "string", "enum": ["idle", "probing", "direct", "relay", "unreachable", "offline", "hub", "key_changed", "unsigned"] },
         "path_endpoint": { "type": "string", "description": "ip:port a direct path uses; empty otherwise." },
+        "relay": { "type": "string", "description": "Name of the relay node a relayed peer is sent through; absent for the server's relay and for a peer that is not relayed (spec 016)." },
         "probes": { "type": "integer", "minimum": 0 },
         "endpoint_candidates": {
           "type": "array",

@@ -923,11 +923,12 @@ tree that followed. One commit each, highest severity first.
       complete. S8-4 does not fit one run: S8-4a is done (2026-12-16:
       `relay.Client` with a connection per relay, a route per peer,
       the home choice with measuring, and falling back to the server;
-      nothing calls the new parts yet). Open: S8-4b (the daemon:
-      `relay_nodes` in `Enroll` and `Sync`, relays and `home_relay`
-      from the netmap into the client, `home_relay` in
-      `ReportEndpoints`, `client status` naming the relay, the status
-      schema and golden files), then S8-4c (the netns tests:
+      nothing calls the new parts yet). S8-4b is done (2026-12-18:
+      the daemon sends `relay_nodes` in `Enroll` and `Sync`, hands the
+      netmap's relays to the relay client, routes each relayed peer
+      through its `home_relay`, reports its own home in
+      `ReportEndpoints`, and `client status` names the relay). Open:
+      S8-4c (the netns tests:
       `TestStandaloneRelaySymmetricNATs`, `TestStandaloneRelayFailover`,
       `TestStandaloneRelayServerDown`); the netns test in which
       two devices behind symmetric NATs talk through a standalone
@@ -1129,6 +1130,29 @@ tree that followed. One commit each, highest severity first.
         tried: a retry that fails must not cost the pair the path
         that works. The link to the home keeps trying with the usual
         backoff while the peer is relayed.
+      - S8-4b: `home_relay` in `client status --json` is the relay's
+        name, as `relay` per peer is, not its id: status is read by
+        people and scripts that know relays by name. A relay the
+        netmap no longer lists shows its id.
+      - S8-4b: a peer's route joins the server's relay while the
+        netmap marks the peer as wanting this device (`wanted`), the
+        reach request of specs 004 and 005; the spec says the device
+        holds that session "for as long as it relays for a peer that
+        asked to be reached".
+      - S8-4b: a relay node whose fingerprint does not parse, whose
+        URL is empty or whose ticket is short or expired is not handed
+        to the relay client; the next netmap brings a fresh ticket.
+      - S8-4b: a keepalive netmap is not applied, but its relay nodes
+        and tickets are taken: the server renews a ticket at half its
+        lifetime in whatever netmap it builds next, and on a quiet
+        network that is a keepalive (review of #84).
+      - S8-4b: every netmap and every keepalive gives each peer its
+        route again, not only a changed one; a peer sent through the
+        server while its home was not listed returns to it (review of
+        #84).
+      - S8-4b: the home relay is reported on its own wake, not at the
+        next local-address poll: peers route through it from the next
+        netmap on.
       - S8-4a: the spec's fallback needs the other side on the
         server's relay too, and nothing said how it gets there. A
         device now holds a session on the server's relay while it

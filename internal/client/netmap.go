@@ -57,6 +57,37 @@ type NetMap struct {
 	// (spec 013).
 	Forward    []ForwardRule     `json:"forward,omitempty"`
 	Advertised []AdvertisedRoute `json:"advertised,omitempty"`
+	// Relays are the standalone relay nodes this device may use, with
+	// its ticket for each (spec 016); the server's relay is not listed.
+	Relays []RelayNode `json:"relays,omitempty"`
+}
+
+// RelayNode is one standalone relay node from the netmap. The cached
+// netmap holds the ticket, so it is written like the node secret.
+type RelayNode struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	// TLSFingerprint is sha256:<hex> of the node's certificate, the
+	// only thing it is trusted by.
+	TLSFingerprint string `json:"tls_fingerprint"`
+	// Ticket admits this device at this node and at no other.
+	Ticket        []byte    `json:"ticket"`
+	TicketExpires time.Time `json:"ticket_expires"`
+}
+
+// relayName is the name of the relay node with id in nm, or id when
+// nm does not list it; empty for the server's relay.
+func (nm NetMap) relayName(id string) string {
+	if id == "" {
+		return ""
+	}
+	for _, r := range nm.Relays {
+		if r.ID == id {
+			return r.Name
+		}
+	}
+	return id
 }
 
 // ForwardRule allows Src to reach Dst (a CIDR) through this device.
@@ -165,6 +196,9 @@ type Peer struct {
 	// peer just started probing toward this device (0 from servers that
 	// do not send it).
 	WantSeq uint64 `json:"want_seq,omitempty"`
+	// HomeRelay is the id of the relay node this device sends through
+	// to reach the peer; empty means the server's relay (spec 016).
+	HomeRelay string `json:"home_relay,omitempty"`
 }
 
 // PeerSignature is one lock key's signature over a peer record, as
@@ -217,10 +251,14 @@ func NetMapFromProto(m *thawrv1.NetMap, now time.Time) NetMap {
 	for _, a := range m.GetSelf().GetAdvertised() {
 		nm.Advertised = append(nm.Advertised, AdvertisedRoute{Prefix: a.GetPrefix(), Approved: a.GetApproved()})
 	}
+	for _, r := range m.GetRelays() {
+		nm.Relays = append(nm.Relays, RelayNode{ID: r.GetId(), Name: r.GetName(), URL: r.GetUrl(), TLSFingerprint: r.GetTlsFingerprint(),
+			Ticket: append([]byte(nil), r.GetTicket()...), TicketExpires: time.Unix(r.GetTicketExpires(), 0).UTC()})
+	}
 	for _, p := range m.GetPeers() {
 		peer := Peer{ID: p.GetId(), Name: p.GetName(), Kind: p.GetKind(), Owner: p.GetOwner(), PublicKey: p.GetPublicKey(), IPv4: p.GetIpv4(), IPv6: p.GetIpv6(),
 			Online: p.GetOnline(), Symmetric: p.GetSymmetric(), Keepalive: p.GetKeepalive(), ViaHub: p.GetViaHub(), ExitNode: p.GetExitNode(), Wanted: p.GetWanted(), WantSeq: p.GetWantSeq(),
-			Endpoints: []Endpoint{}, AllowedIPs: append([]string{}, p.GetAllowedIps()...), Signatures: signaturesFromProto(p.GetSignatures())}
+			HomeRelay: p.GetHomeRelay(), Endpoints: []Endpoint{}, AllowedIPs: append([]string{}, p.GetAllowedIps()...), Signatures: signaturesFromProto(p.GetSignatures())}
 		for _, e := range p.GetEndpoints() {
 			peer.Endpoints = append(peer.Endpoints, Endpoint{Addr: e.GetAddr(), Kind: kindFromProto(e.GetKind())})
 		}

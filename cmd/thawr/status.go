@@ -192,8 +192,8 @@ func fingerprint(key string) string {
 	return wg.Fingerprint(k)
 }
 
-// pathColumn renders the PATH column: "direct <endpoint>", "relay",
-// "probing", "via hub", "key changed", "unsigned", "idle",
+// pathColumn renders the PATH column: "direct <endpoint>", "relay"
+// (the server's) or "relay (<node>)", "probing", "via hub", "key changed", "unsigned", "idle",
 // "unreachable" or "offline".
 func pathColumn(p client.PeerStatus) string {
 	switch p.Path {
@@ -202,6 +202,11 @@ func pathColumn(p client.PeerStatus) string {
 			return "direct " + p.PathEndpoint
 		}
 		return "direct"
+	case "relay":
+		if p.Relay != "" {
+			return "relay (" + p.Relay + ")"
+		}
+		return "relay"
 	case client.PathHub:
 		return "via hub"
 	case client.PathKeyChanged:
