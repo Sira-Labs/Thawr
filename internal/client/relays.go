@@ -49,11 +49,17 @@ func relayLabel(id string) string {
 // they are the only ones that carry it. Under applyMu, so it falls
 // between applies; the rest of the keepalive is not applied. The
 // offered netmap takes them too: a reapply starts from it and must not
-// bring back a ticket that has run out.
+// bring back a ticket that has run out, also when no apply has
+// succeeded yet and only the offered netmap exists.
 func (d *Daemon) refreshRelays(relays []RelayNode) {
 	d.applyMu.Lock()
 	defer d.applyMu.Unlock()
 	d.mu.Lock()
+	if d.offered != nil {
+		offered := *d.offered
+		offered.Relays = relays
+		d.offered = &offered
+	}
 	if d.netmap == nil {
 		d.mu.Unlock()
 		return
@@ -61,11 +67,6 @@ func (d *Daemon) refreshRelays(relays []RelayNode) {
 	nm := *d.netmap
 	nm.Relays = relays
 	d.netmap = &nm
-	if d.offered != nil {
-		offered := *d.offered
-		offered.Relays = relays
-		d.offered = &offered
-	}
 	d.mu.Unlock()
 	d.relay.SetNodes(d.relayNodes(nm, d.opts.Now()))
 	d.rerouteRelayed()

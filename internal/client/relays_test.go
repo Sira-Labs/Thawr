@@ -323,3 +323,19 @@ func TestRelayNodesLeaveOutUnusable(t *testing.T) {
 		t.Fatalf("nodes: %+v", nodes)
 	}
 }
+
+// TestRefreshRelaysBeforeFirstApply: a keepalive that arrives while no
+// apply has succeeded still renews the offered netmap's tickets, which
+// the next reapply starts from.
+func TestRefreshRelaysBeforeFirstApply(t *testing.T) {
+	old := RelayNode{ID: "rl_one", Ticket: []byte{1}}
+	renewed := RelayNode{ID: "rl_one", Ticket: []byte{2}}
+	d := &Daemon{offered: &NetMap{Generation: 3, Relays: []RelayNode{old}}}
+	d.refreshRelays([]RelayNode{renewed})
+	if d.netmap != nil {
+		t.Fatal("refreshRelays applied a netmap")
+	}
+	if len(d.offered.Relays) != 1 || d.offered.Relays[0].Ticket[0] != 2 || d.offered.Generation != 3 {
+		t.Errorf("offered netmap: %+v", d.offered)
+	}
+}
