@@ -227,15 +227,21 @@ type wantReq struct {
 // a peer with no traffic of its own would otherwise neither punch nor
 // join the relay (specs 004, 005).
 //
-// Only a peer with an open stream is recorded, since nothing else can be
-// woken; with expired requests pruned on the way, the table never holds
-// more than connected peers times their visible peers, whatever ids a
-// client reports.
+// A peer with no open stream cannot be woken, but the request is kept
+// for it anyway: a passive peer that was offline (a reboot) may come
+// back after the requester has stopped reporting, and its first netmap
+// then still asks it to reach back. To keep the table bounded by real
+// peers whatever ids a client reports, a request for a target with no
+// open stream is recorded only when the id names a registered peer;
+// expired requests are pruned on the way.
 func (h *Hub) Want(to, from string) {
 	h.mu.Lock()
-	if e := h.presence[to]; e == nil || e.streams == 0 {
-		h.mu.Unlock()
-		return
+	e := h.presence[to]
+	if e == nil || e.streams == 0 {
+		if _, err := h.store.Peers().GetByID(context.Background(), to); err != nil {
+			h.mu.Unlock()
+			return
+		}
 	}
 	now := h.now()
 	reqs := h.wants[to]
