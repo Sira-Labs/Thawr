@@ -649,6 +649,7 @@ func (d *Daemon) syncOnce(ctx context.Context) error {
 		d.lastMessage = d.opts.Now()
 		d.mu.Unlock()
 		if msg.GetKeepalive() {
+			d.refreshRelays(NetMapFromProto(msg, d.opts.Now()).Relays)
 			continue
 		}
 		if err := d.apply(ctx, NetMapFromProto(msg, d.opts.Now()), true); err != nil {

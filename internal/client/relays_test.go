@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,8 +21,29 @@ import (
 // control plane: a relay server behind the ticket handler, which asks
 // the control plane about every ticket.
 type relayNodeHost struct {
+	cp       *controlPlane
 	id, name string
 	srv      *relay.Server
+	hello    control.RelayHello
+	epoch    uint64
+}
+
+// attach reports the node online again, as a reconnected node does.
+func (n *relayNodeHost) attach() {
+	n.cp.t.Helper()
+	epoch, err := n.cp.relays.Attach(context.Background(), n.id, n.hello)
+	if err != nil {
+		n.cp.t.Fatal(err)
+	}
+	n.epoch = epoch
+}
+
+// detach reports the node gone.
+func (n *relayNodeHost) detach() {
+	n.cp.t.Helper()
+	if err := n.cp.relays.Detach(context.Background(), n.id, n.epoch); err != nil {
+		n.cp.t.Fatal(err)
+	}
 }
 
 // admitFunc adapts a function to relay.Admitter.
@@ -42,7 +64,7 @@ func (cp *controlPlane) startRelayNode(name string) *relayNodeHost {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	vis := relay.NewRemoteVisibility()
 	srv := relay.NewServer(vis, relay.ServerOptions{PingInterval: 200 * time.Millisecond, Logger: quiet})
-	n := &relayNodeHost{name: name, srv: srv}
+	n := &relayNodeHost{cp: cp, name: name, srv: srv}
 	var handler *relay.TicketHandler
 	handler = relay.NewTicketHandler(srv, vis, admitFunc(func(ctx context.Context, ticket []byte) (relay.Grant, error) {
 		p, err := cp.relays.Admit(ctx, n.id, ticket)
@@ -78,10 +100,8 @@ func (cp *controlPlane) startRelayNode(name string) *relayNodeHost {
 	if err != nil {
 		cp.t.Fatal(err)
 	}
-	n.id = reg.Relay.ID
-	if _, err := cp.relays.Attach(ctx, n.id, control.RelayHello{URL: ts.URL, Fingerprint: fp, Version: "0.1.0"}); err != nil {
-		cp.t.Fatal(err)
-	}
+	n.id, n.hello = reg.Relay.ID, control.RelayHello{URL: ts.URL, Fingerprint: fp, Version: "0.1.0"}
+	n.attach()
 	return n
 }
 
@@ -162,6 +182,90 @@ func TestDaemonRelaysThroughAKnownHome(t *testing.T) {
 		st, err := lc.Status(ctx)
 		return err == nil && len(st.Peers) == 1 && st.Peers[0].Relay == "riyadh-1"
 	})
+
+	// The node goes offline and the netmap drops it: b goes through the
+	// server. It comes back: b returns to it, without leaving the relay
+	// path in between.
+	node.detach()
+	waitFor(t, "b through the server while its home is away", func() bool {
+		via, ok := d.relay.Via(relay.Key(keyB))
+		return ok && via == ""
+	})
+	node.attach()
+	waitFor(t, "b back on its home", func() bool {
+		via, ok := d.relay.Via(relay.Key(keyB))
+		return ok && via == node.id
+	})
+}
+
+// TestDaemonReturnsToAHomeThatWasAway: a node whose heartbeats stop
+// drops out of the keepalives without a new netmap, and its peers go
+// through the server; when it is back they return to it.
+func TestDaemonReturnsToAHomeThatWasAway(t *testing.T) {
+	var skew atomic.Int64
+	clock := func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
+	cp := newControlPlane(t, func(o *cpOptions) { o.relays, o.relaysNow = true, clock })
+	node := cp.startRelayNode("riyadh-1")
+	dirA, _, stB, keyB := twoPeers(t, cp, []control.Endpoint{{Addr: candRefl, Kind: control.EndpointReflexive}}, true)
+	cp.endpoints.SetHomeRelay(stB.PeerID, node.id)
+	d, _, stop := startDaemon(t, dirA, func(o *DaemonOptions) { o.STUN = fixedSTUN("203.0.113.8:7777", true) })
+	defer stop()
+	waitApplied(t, d, func(nm NetMap) bool { return len(nm.Peers) == 1 && nm.Peers[0].HomeRelay == node.id })
+	if res, err := NewLocalClient(d.opts.Socket).Ping(context.Background(), "b"); err != nil || res.State != "relay" {
+		t.Fatalf("ping: %+v err=%v", res, err)
+	}
+	waitFor(t, "b on its home", func() bool { via, ok := d.relay.Via(relay.Key(keyB)); return ok && via == node.id })
+
+	// No heartbeat for longer than the online window: the keepalives
+	// leave the node out.
+	skew.Store(int64(control.RelayOnlineWindow + time.Second))
+	waitFor(t, "b through the server", func() bool { via, ok := d.relay.Via(relay.Key(keyB)); return ok && via == "" })
+	if err := cp.relays.Heartbeat(context.Background(), node.id, node.epoch, control.RelayStats{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "b back on its home", func() bool { via, ok := d.relay.Via(relay.Key(keyB)); return ok && via == node.id })
+}
+
+// TestDaemonRenewsRelayTicketsFromKeepalives: the server renews a
+// ticket at half its lifetime in whatever netmap it builds next; on a
+// quiet network that is a keepalive, and the device takes the new
+// ticket from it.
+func TestDaemonRenewsRelayTicketsFromKeepalives(t *testing.T) {
+	var skew atomic.Int64
+	clock := func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
+	cp := newControlPlane(t, func(o *cpOptions) { o.relays, o.relaysNow = true, clock })
+	node := cp.startRelayNode("frankfurt-1")
+	dirA, _, _, _ := twoPeers(t, cp, []control.Endpoint{{Addr: candRefl, Kind: control.EndpointReflexive}}, true)
+	d, _, stop := startDaemon(t, dirA, func(o *DaemonOptions) { o.STUN = fixedSTUN("203.0.113.7:6666", true) })
+	defer stop()
+	waitApplied(t, d, func(nm NetMap) bool { return len(nm.Relays) == 1 })
+	// Let the start settle: the first endpoint report bumps the
+	// generation once.
+	time.Sleep(500 * time.Millisecond)
+	d.mu.Lock()
+	first, gen := string(d.netmap.Relays[0].Ticket), d.netmap.Generation
+	d.mu.Unlock()
+
+	// Past half the ticket's lifetime, in steps the node's heartbeats
+	// keep up with, so it never goes offline and nothing but the
+	// ticket changes.
+	for step := 20 * time.Second; time.Duration(skew.Load()) < control.DefaultTicketTTL/2+time.Minute; {
+		skew.Add(int64(step))
+		if err := cp.relays.Heartbeat(context.Background(), node.id, node.epoch, control.RelayStats{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, "a renewed ticket", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.netmap != nil && len(d.netmap.Relays) == 1 && string(d.netmap.Relays[0].Ticket) != first
+	})
+	d.mu.Lock()
+	got := d.netmap.Generation
+	d.mu.Unlock()
+	if got != gen {
+		t.Errorf("generation %d -> %d: the ticket came with a netmap, not a keepalive", gen, got)
+	}
 }
 
 // TestNetMapRelaysFromProto: the netmap's relay nodes and a peer's home

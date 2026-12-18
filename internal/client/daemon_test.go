@@ -61,6 +61,8 @@ type cpOptions struct {
 	// relays serves standalone relay nodes: tickets in the netmap and
 	// home relays in endpoint reports (spec 016).
 	relays bool
+	// relaysNow is the relay registry's clock; nil is time.Now.
+	relaysNow func() time.Time
 }
 
 func newControlPlane(t *testing.T, mods ...func(*cpOptions)) *controlPlane {
@@ -120,7 +122,11 @@ func newControlPlane(t *testing.T, mods ...func(*cpOptions)) *controlPlane {
 		relayDeps *api.RelayDeps
 	)
 	if cpo.relays {
-		relays = control.NewRelays(st, time.Now, quiet).WithNotifier(hub)
+		now := cpo.relaysNow
+		if now == nil {
+			now = time.Now
+		}
+		relays = control.NewRelays(st, now, quiet).WithNotifier(hub)
 		builder = builder.WithRelayTickets(relays)
 		relayDeps = &api.RelayDeps{Relays: relays, NetMaps: builder, Sync: hub, Peers: control.NewKeyVisibility(st, cpo.visibility, hub.Generation), Version: "v0.9.0"}
 	}

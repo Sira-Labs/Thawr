@@ -1142,6 +1142,14 @@ tree that followed. One commit each, highest severity first.
       - S8-4b: a relay node whose fingerprint does not parse, whose
         URL is empty or whose ticket is short or expired is not handed
         to the relay client; the next netmap brings a fresh ticket.
+      - S8-4b: a keepalive netmap is not applied, but its relay nodes
+        and tickets are taken: the server renews a ticket at half its
+        lifetime in whatever netmap it builds next, and on a quiet
+        network that is a keepalive (review of #84).
+      - S8-4b: every netmap and every keepalive gives each peer its
+        route again, not only a changed one; a peer sent through the
+        server while its home was not listed returns to it (review of
+        #84).
       - S8-4b: the home relay is reported on its own wake, not at the
         next local-address poll: peers route through it from the next
         netmap on.

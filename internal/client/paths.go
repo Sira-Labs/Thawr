@@ -127,11 +127,12 @@ func (d *Daemon) syncPaths(ctx context.Context, nm NetMap, cfg wg.Config) error 
 			pp.reach = true
 		}
 		pp.wanted, pp.wantSeq = p.Wanted, p.WantSeq
-		if r := (relay.Route{Home: p.HomeRelay, Join: p.Wanted}); r != pp.route {
-			pp.route = r
-			// Only a peer that is relayed has a proxy to move.
-			d.relay.SetRoute(relay.Key(key), r)
-		}
+		// Every time, not only when the route changed: SetNodes before
+		// this sends a peer whose home went unlisted through the server,
+		// and only the route brings it back once the home is listed
+		// again. A peer that is not relayed has no proxy to move.
+		pp.route = relay.Route{Home: p.HomeRelay, Join: p.Wanted}
+		d.relay.SetRoute(relay.Key(key), pp.route)
 	}
 	for id, pp := range d.paths {
 		if !seen[id] {

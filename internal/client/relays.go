@@ -43,6 +43,38 @@ func relayLabel(id string) string {
 	return id
 }
 
+// refreshRelays takes the relay nodes and tickets of a keepalive
+// netmap. The server renews a ticket at half its lifetime in whatever
+// netmap it builds next, keepalives included, so on a quiet network
+// they are the only ones that carry it. Under applyMu, so it falls
+// between applies; the rest of the keepalive is not applied.
+func (d *Daemon) refreshRelays(relays []RelayNode) {
+	d.applyMu.Lock()
+	defer d.applyMu.Unlock()
+	d.mu.Lock()
+	if d.netmap == nil {
+		d.mu.Unlock()
+		return
+	}
+	nm := *d.netmap
+	nm.Relays = relays
+	d.netmap = &nm
+	d.mu.Unlock()
+	d.relay.SetNodes(d.relayNodes(nm, d.opts.Now()))
+	d.rerouteRelayed()
+}
+
+// rerouteRelayed gives every peer its route again after the node set
+// changed: a peer sent through the server while its home was not
+// listed goes back to that home.
+func (d *Daemon) rerouteRelayed() {
+	d.pmu.Lock()
+	defer d.pmu.Unlock()
+	for _, pp := range d.paths {
+		d.relay.SetRoute(relay.Key(pp.key), pp.route)
+	}
+}
+
 // relayNodes turns the netmap's relays into the relay client's nodes.
 // A node whose fingerprint does not parse, whose URL is empty or whose
 // ticket has expired is left out: the device could not use it.
