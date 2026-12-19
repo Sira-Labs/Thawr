@@ -340,9 +340,11 @@ existing row gets weaker.
       netmap of every device that sent `relay_nodes`.
 - [ ] A peer enrollment token cannot register a relay and a relay token
       cannot enrol a peer.
-- [ ] Two devices behind symmetric NATs (netns), with the server's
-      `/relay` route blocked for both, exchange `ping` through a
-      standalone relay within 10 s; `client status` names it.
+- [ ] Two devices behind symmetric NATs (netns) exchange `ping`
+      through a standalone relay within 10 s; `client status` names it,
+      and the server's relay forwards none of those frames (its frame
+      counter in `/metrics` stays put; the route shares the HTTPS port
+      with gRPC, so it cannot be blocked by a packet filter).
 - [ ] A device presenting its node secret, an expired ticket, a ticket
       of another relay or no credential gets `401` from a relay node
       before any frame is read. No test fixture or log line contains a

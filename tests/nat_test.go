@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -174,7 +175,10 @@ type clientStatus struct {
 		Connected bool `json:"connected"`
 		Peers     int  `json:"peers"`
 	} `json:"relay"`
-	Filter *struct {
+	// HomeRelay names the relay node the client keeps its session on;
+	// empty is the server's relay (spec 016).
+	HomeRelay string `json:"home_relay"`
+	Filter    *struct {
 		Rules int    `json:"rules"`
 		Drops uint64 `json:"drops"`
 	} `json:"filter"`
@@ -192,12 +196,14 @@ type clientStatus struct {
 		Rejected   string `json:"rejected"`
 	} `json:"lock"`
 	Peers []struct {
-		Name               string `json:"name"`
-		IPv4               string `json:"ipv4"`
-		IPv6               string `json:"ipv6"`
-		PublicKey          string `json:"public_key"`
-		Path               string `json:"path"`
-		PathEndpoint       string `json:"path_endpoint"`
+		Name         string `json:"name"`
+		IPv4         string `json:"ipv4"`
+		IPv6         string `json:"ipv6"`
+		PublicKey    string `json:"public_key"`
+		Path         string `json:"path"`
+		PathEndpoint string `json:"path_endpoint"`
+		// Relay names the relay node a relayed peer goes through.
+		Relay              string `json:"relay"`
 		Probes             int    `json:"probes"`
 		EndpointCandidates []struct {
 			Addr string `json:"addr"`
@@ -215,6 +221,28 @@ func (s clientStatus) Connected() bool { return s.Server.State == "connected" }
 // function, a ping-path function and the clients' namespaces.
 func natMesh(t *testing.T, kinds []natKind, sameLAN bool) (status func(int) clientStatus, pingPath func(int) (string, string, error), sites []natSite) {
 	t.Helper()
+	status, pingPath, sites, _ = natMeshWith(t, kinds, sameLAN, nil)
+	return status, pingPath, sites
+}
+
+// meshServer is the server of a NAT mesh, for tests that add to it
+// before the clients start.
+type meshServer struct {
+	ns          *netns
+	ctx         context.Context
+	bin, dir    string
+	fingerprint string
+	// admin runs `thawr admin` against the server and fails the test
+	// on an error.
+	admin func(args ...string) string
+	// stop stops the server and waits for it; later calls do nothing.
+	stop func()
+}
+
+// natMeshWith is natMesh with a hook that runs once the server is up
+// and before the clients start, and it returns the server as well.
+func natMeshWith(t *testing.T, kinds []natKind, sameLAN bool, beforeClients func(*meshServer)) (status func(int) clientStatus, pingPath func(int) (string, string, error), sites []natSite, ms *meshServer) {
+	t.Helper()
 	bin := thawrBinary(t)
 	dir := shortTempDir(t)
 	srvNs, sites := natTopology(t, kinds, sameLAN)
@@ -231,9 +259,23 @@ func natMesh(t *testing.T, kinds []natKind, sameLAN bool) (status func(int) clie
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Process.Signal(syscall.SIGTERM); _ = srv.Wait() })
+	var stopOnce sync.Once
+	stopServer := func() { stopOnce.Do(func() { _ = srv.Process.Signal(syscall.SIGTERM); _ = srv.Wait() }) }
+	t.Cleanup(stopServer)
 	fingerprint := fingerprintFromLogs(t, waitForReady(t, stderr))
 	socket := filepath.Join(dir, "admin.sock")
+	ms = &meshServer{ns: srvNs, ctx: ctx, bin: bin, dir: dir, fingerprint: fingerprint, stop: stopServer,
+		admin: func(args ...string) string {
+			t.Helper()
+			out, err := srvNs.cmd(ctx, bin, append([]string{"admin", "--socket", socket}, args...)...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("admin %v: %v\n%s", args, err, out)
+			}
+			return string(out)
+		}}
+	if beforeClients != nil {
+		beforeClients(ms)
+	}
 
 	writeFile(t, filepath.Join(dir, "pw"), "integrationpassword\n")
 	userCmd := srvNs.cmd(ctx, bin, "admin", "--socket", socket, "user", "create", "alice", "--role", "member")
@@ -290,7 +332,7 @@ func natMesh(t *testing.T, kinds []natKind, sameLAN bool) (status func(int) clie
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	return status, pingPath, sites
+	return status, pingPath, sites, ms
 }
 
 // TestNATTraversal covers the spec 004 acceptance topologies, with

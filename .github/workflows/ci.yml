@@ -68,7 +68,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
-            iproute2 iputils-ping nftables conntrack netcat-openbsd wireguard-tools iperf3
+            iproute2 iputils-ping nftables conntrack netcat-openbsd wireguard-tools iperf3 curl
       - name: integration
         env:
           CGO_ENABLED: "1" # race runtime needs cgo; the binary under test stays CGO_ENABLED=0
