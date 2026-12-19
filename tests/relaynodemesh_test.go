@@ -203,10 +203,21 @@ func (m *relayedMesh) ping(i, count int) bool {
 	return m.sites[i].client.cmd(context.Background(), "ping", "-c", strconv.Itoa(count), "-W", "1", m.peerIP[i]).Run() == nil
 }
 
-// waitPing waits until one echo from client i comes back.
-func (m *relayedMesh) waitPing(t *testing.T, i int, within time.Duration, what string) {
+// waitPing waits until one echo from client i comes back, by deadline.
+func (m *relayedMesh) waitPing(t *testing.T, i int, deadline time.Time, what string) {
 	t.Helper()
-	waitFor(t, within, what, func() bool { return m.ping(i, 1) })
+	waitBy(t, deadline, what, func() bool { return m.ping(i, 1) })
+}
+
+// waitBy is waitFor with a deadline that also holds for success: a
+// check that first passes after the deadline fails the test, since a
+// ping can take its whole timeout.
+func waitBy(t *testing.T, deadline time.Time, what string, ok func() bool) {
+	t.Helper()
+	waitFor(t, max(time.Until(deadline), 0), what, ok)
+	if late := time.Since(deadline); late > 0 {
+		t.Fatalf("%s: passed %s after its deadline", what, late.Round(10*time.Millisecond))
+	}
 }
 
 // TestStandaloneRelaySymmetricNATs: two devices behind symmetric NATs
@@ -218,11 +229,7 @@ func TestStandaloneRelaySymmetricNATs(t *testing.T) {
 	m := startRelayedMesh(t, time.Minute)
 	// One budget of 10 s from the moment the clients could find a path:
 	// choosing riyadh-1 on both sides and the first echo through it.
-	left := 10*time.Second - time.Since(m.ready)
-	if left <= 0 {
-		t.Fatalf("both clients took %s to send through riyadh-1, want <= 10 s", time.Since(m.ready).Round(100*time.Millisecond))
-	}
-	m.waitPing(t, 0, left, "an echo through riyadh-1 within 10 s of the clients being synced")
+	m.waitPing(t, 0, m.ready.Add(10*time.Second), "riyadh-1 chosen on both sides and an echo through it within 10 s of the clients being synced")
 	t.Logf("first echo through riyadh-1 %s after the clients were synced", time.Since(m.ready).Round(100*time.Millisecond))
 
 	before := serverRelayFrames(t, m.ms)
@@ -251,16 +258,16 @@ func TestStandaloneRelaySymmetricNATs(t *testing.T) {
 func TestStandaloneRelayFailover(t *testing.T) {
 	requireNAT(t)
 	m := startRelayedMesh(t, time.Minute)
-	m.waitPing(t, 0, 10*time.Second, "an echo through riyadh-1")
+	m.waitPing(t, 0, time.Now().Add(10*time.Second), "an echo through riyadh-1")
 
 	// One budget of 15 s from the stop, for both directions and the
 	// status: stopping the node may itself take a while.
 	deadline := time.Now().Add(15 * time.Second)
 	m.node.stop()
-	m.waitPing(t, 0, time.Until(deadline), "an echo through the server's relay within 15 s of riyadh-1 stopping")
+	m.waitPing(t, 0, deadline, "an echo through the server's relay within 15 s of riyadh-1 stopping")
 	t.Logf("first echo through the server's relay %s after riyadh-1 was stopped", (15*time.Second - time.Until(deadline)).Round(100*time.Millisecond))
-	m.waitPing(t, 1, time.Until(deadline), "an echo from client-2 within 15 s of riyadh-1 stopping")
-	waitFor(t, time.Until(deadline), "both clients on the server's relay within 15 s of riyadh-1 stopping", func() bool {
+	m.waitPing(t, 1, deadline, "an echo from client-2 within 15 s of riyadh-1 stopping")
+	waitBy(t, deadline, "both clients on the server's relay within 15 s of riyadh-1 stopping", func() bool {
 		for i := range 2 {
 			st := m.status(i)
 			if st.HomeRelay != "" || len(st.Peers) != 1 || st.Peers[0].Path != "relay" || st.Peers[0].Relay != "" {
@@ -279,7 +286,7 @@ func TestStandaloneRelayServerDown(t *testing.T) {
 	requireNAT(t)
 	const grace = 20 * time.Second
 	m := startRelayedMesh(t, grace)
-	m.waitPing(t, 0, 10*time.Second, "an echo through riyadh-1")
+	m.waitPing(t, 0, time.Now().Add(10*time.Second), "an echo through riyadh-1")
 	if code := m.admitStatus(t); code != http.StatusUnauthorized {
 		t.Fatalf("an unknown ticket with the server up: HTTP %d, want 401", code)
 	}
