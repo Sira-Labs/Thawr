@@ -165,6 +165,9 @@ type relayedMesh struct {
 	pingPath func(int) (string, string, error)
 	sites    []natSite
 	peerIP   [2]string
+	// ready is when both clients were synced with each other's
+	// candidates: from then on they can find a path.
+	ready time.Time
 }
 
 // startRelayedMesh starts the mesh and waits until each client sends
@@ -175,6 +178,7 @@ func startRelayedMesh(t *testing.T, grace time.Duration) *relayedMesh {
 	m.status, m.pingPath, m.sites, m.ms = natMeshWith(t, []natKind{natSymmetric, natSymmetric}, false, func(ms *meshServer) {
 		m.node = startMeshRelay(t, ms, grace)
 	})
+	m.ready = time.Now()
 	for i := range 2 {
 		if state, _, _ := m.pingPath(i); state != "relay" {
 			t.Fatalf("client-%d: path %s, want relay", i+1, state)
@@ -213,10 +217,15 @@ func (m *relayedMesh) waitPing(t *testing.T, i int, within time.Duration, what s
 // frames: the node does (spec 016).
 func TestStandaloneRelaySymmetricNATs(t *testing.T) {
 	requireNAT(t)
-	start := time.Now()
 	m := startRelayedMesh(t, time.Minute)
-	took := m.waitPing(t, 0, 10*time.Second, "an echo through riyadh-1")
-	t.Logf("first echo through riyadh-1 %s after the paths settled, %s after the start", took.Round(100*time.Millisecond), time.Since(start).Round(time.Second))
+	// One budget of 10 s from the moment the clients could find a path:
+	// choosing riyadh-1 on both sides and the first echo through it.
+	left := 10*time.Second - time.Since(m.ready)
+	if left <= 0 {
+		t.Fatalf("both clients took %s to send through riyadh-1, want <= 10 s", time.Since(m.ready).Round(100*time.Millisecond))
+	}
+	m.waitPing(t, 0, left, "an echo through riyadh-1 within 10 s of the clients being synced")
+	t.Logf("first echo through riyadh-1 %s after the clients were synced", time.Since(m.ready).Round(100*time.Millisecond))
 
 	before := serverRelayFrames(t, m.ms)
 	nodeBefore, ok := m.node.status()
@@ -246,13 +255,14 @@ func TestStandaloneRelayFailover(t *testing.T) {
 	m := startRelayedMesh(t, time.Minute)
 	m.waitPing(t, 0, 10*time.Second, "an echo through riyadh-1")
 
+	// One budget of 15 s from the stop, for both directions and the
+	// status: stopping the node may itself take a while.
+	deadline := time.Now().Add(15 * time.Second)
 	m.node.stop()
-	took := m.waitPing(t, 0, 15*time.Second, "an echo through the server's relay after riyadh-1 stopped")
-	t.Logf("first echo through the server's relay %s after riyadh-1 stopped", took.Round(100*time.Millisecond))
-	// The other direction too, without waiting longer than the spec
-	// allows from the stop.
-	m.waitPing(t, 1, 15*time.Second-took, "an echo from client-2 after riyadh-1 stopped")
-	waitFor(t, 15*time.Second, "both clients on the server's relay", func() bool {
+	m.waitPing(t, 0, time.Until(deadline), "an echo through the server's relay within 15 s of riyadh-1 stopping")
+	t.Logf("first echo through the server's relay %s after riyadh-1 was stopped", (15*time.Second - time.Until(deadline)).Round(100*time.Millisecond))
+	m.waitPing(t, 1, time.Until(deadline), "an echo from client-2 within 15 s of riyadh-1 stopping")
+	waitFor(t, time.Until(deadline), "both clients on the server's relay within 15 s of riyadh-1 stopping", func() bool {
 		for i := range 2 {
 			st := m.status(i)
 			if st.HomeRelay != "" || len(st.Peers) != 1 || st.Peers[0].Path != "relay" || st.Peers[0].Relay != "" {
@@ -276,8 +286,10 @@ func TestStandaloneRelayServerDown(t *testing.T) {
 		t.Fatalf("an unknown ticket with the server up: HTTP %d, want 401", code)
 	}
 
-	m.ms.stop()
+	// The grace clock starts when the control stream ends, which can
+	// be before the server process has exited.
 	stopped := time.Now()
+	m.ms.stop()
 	waitFor(t, 15*time.Second, "the relay node noticing the server is gone", func() bool {
 		st, ok := m.node.status()
 		return ok && !st.Link.Attached && st.Link.GraceLeftSeconds > 0
@@ -286,12 +298,15 @@ func TestStandaloneRelayServerDown(t *testing.T) {
 	if code := m.admitStatus(t); code != http.StatusServiceUnavailable {
 		t.Errorf("a ticket with the server gone: HTTP %d, want 503", code)
 	}
-	// The pair keeps talking through the node meanwhile.
-	for time.Since(stopped) < grace-5*time.Second {
+	// The pair keeps talking through the node until shortly before the
+	// grace period ends: tolerance covers the pings' own timeouts and
+	// scheduling, as the node's clock started at or after stopped.
+	const tolerance = 3 * time.Second
+	for time.Since(stopped) < grace-tolerance {
 		if !m.ping(0, 1) || !m.ping(1, 1) {
 			t.Fatalf("ping through riyadh-1 failed %s after the server stopped, within the grace period of %s", time.Since(stopped).Round(time.Second), grace)
 		}
-		time.Sleep(time.Second)
+		time.Sleep(200 * time.Millisecond)
 	}
 	// After the grace period every session is closed.
 	waitFor(t, grace+10*time.Second, "the relay node closing its sessions", func() bool {
