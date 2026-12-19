@@ -204,11 +204,9 @@ func (m *relayedMesh) ping(i, count int) bool {
 }
 
 // waitPing waits until one echo from client i comes back.
-func (m *relayedMesh) waitPing(t *testing.T, i int, within time.Duration, what string) time.Duration {
+func (m *relayedMesh) waitPing(t *testing.T, i int, within time.Duration, what string) {
 	t.Helper()
-	start := time.Now()
 	waitFor(t, within, what, func() bool { return m.ping(i, 1) })
-	return time.Since(start)
 }
 
 // TestStandaloneRelaySymmetricNATs: two devices behind symmetric NATs
