@@ -889,7 +889,7 @@ tree that followed. One commit each, highest severity first.
 
 ## Sprint 8 — separate relay nodes
 
-- [~] **016 Separate relay nodes** — `docs/specs/016-separate-relay-nodes.md`
+- [x] **016 Separate relay nodes** — `docs/specs/016-separate-relay-nodes.md`
       S8-1 done (spec, 2026-11-15). S8-2 is split in two because the
       whole of it does not fit one run: S8-2a done (2026-11-17: store
       and `control.Relays`), S8-2b open (`RelayControl` over gRPC, the
@@ -927,12 +927,25 @@ tree that followed. One commit each, highest severity first.
       the daemon sends `relay_nodes` in `Enroll` and `Sync`, hands the
       netmap's relays to the relay client, routes each relayed peer
       through its `home_relay`, reports its own home in
-      `ReportEndpoints`, and `client status` names the relay). Open:
-      S8-4c (the netns tests:
-      `TestStandaloneRelaySymmetricNATs`, `TestStandaloneRelayFailover`,
-      `TestStandaloneRelayServerDown`); the netns test in which
-      two devices behind symmetric NATs talk through a standalone
-      relay needs the client and comes with S8-4.
+      `ReportEndpoints`, and `client status` names the relay). S8-4c
+      is done (2026-12-20: the netns tests
+      `TestStandaloneRelaySymmetricNATs`, `TestStandaloneRelayFailover`
+      and `TestStandaloneRelayServerDown`), and with it S8-4 and spec
+      016. Next in sprint 8: S8-5, the 0.2.0 release.
+      - S8-4c: the server's `/relay` route is not blocked; it shares
+        the HTTPS port with gRPC, so no packet filter can tell the two
+        apart. The test reads the server relay's frame counter from
+        `/metrics` instead and requires that it does not move while
+        the pair pings through the node, which the node's own counters
+        show. The spec's acceptance criterion says so now.
+      - S8-4c: a device the node cannot check is refused with a
+        random ticket from a client namespace: 401 while the server
+        is up, 503 once it is gone. A real ticket would replace the
+        session it belongs to if admitted, and none is read off a
+        device.
+      - S8-4c: these netns tests and the other relay ones ran in this
+        container with iproute2 installed; CI installs curl next to
+        the other tools, as the server-down test uses it.
       - S8-2a: nothing calls `control.Relays` yet, so no behaviour
         changes; migration 0008 adds three empty tables.
       - S8-2a: the server keeps issued tickets in memory so a device
