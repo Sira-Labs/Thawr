@@ -307,12 +307,20 @@ func TestStandaloneRelayServerDown(t *testing.T) {
 	// grace period ends: tolerance covers the pings' own timeouts and
 	// scheduling, as the node's clock started at or after stopped.
 	const tolerance = 3 * time.Second
+	probes := 0
 	for time.Since(stopped) < grace-tolerance {
 		if !m.ping(0, 1) || !m.ping(1, 1) {
 			t.Fatalf("ping through riyadh-1 failed %s after the server stopped, within the grace period of %s", time.Since(stopped).Round(time.Second), grace)
 		}
+		probes++
 		time.Sleep(200 * time.Millisecond)
 	}
+	// Stopping the server and the checks above must leave time to see
+	// the node forward without it.
+	if probes == 0 {
+		t.Fatalf("no forwarding checked: the grace period was nearly over %s after the server stopped", time.Since(stopped).Round(time.Second))
+	}
+	t.Logf("%d round trips through riyadh-1 after the server stopped", probes)
 	// After the grace period every session is closed.
 	waitFor(t, grace+10*time.Second, "the relay node closing its sessions", func() bool {
 		st, ok := m.node.status()
