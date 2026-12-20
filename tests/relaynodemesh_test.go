@@ -307,12 +307,16 @@ func TestStandaloneRelayServerDown(t *testing.T) {
 	// grace period ends: tolerance covers the pings' own timeouts and
 	// scheduling, as the node's clock started at or after stopped.
 	const tolerance = 3 * time.Second
+	cutoff := stopped.Add(grace - tolerance)
 	probes := 0
-	for time.Since(stopped) < grace-tolerance {
+	for time.Now().Before(cutoff) {
 		if !m.ping(0, 1) || !m.ping(1, 1) {
 			t.Fatalf("ping through riyadh-1 failed %s after the server stopped, within the grace period of %s", time.Since(stopped).Round(time.Second), grace)
 		}
-		probes++
+		// A round trip counts only if it was over before the cutoff.
+		if time.Now().Before(cutoff) {
+			probes++
+		}
 		time.Sleep(200 * time.Millisecond)
 	}
 	// Stopping the server and the checks above must leave time to see
