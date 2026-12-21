@@ -55,6 +55,12 @@ Progress log:
   IPv6 addresses derived from IPv4, a capability flag so older clients
   keep IPv4, dual-stack filters, AAAA and `ip6.arpa`, exit nodes with
   `::/0` and NAT66). PRs #50–#52.
+- **2026-12-22** sprint 8 (open until `v0.2.0`): 016 separate relay
+  nodes (`thawr relay up|status|down|install`, relay tokens and
+  tickets, `RelayControl`, home relays chosen by latency with the
+  server's relay as fallback, netns tests for two symmetric NATs,
+  failover and a lost server); `CHANGELOG.md` 0.2.0 and the 016
+  checklist. PRs #66–#87.
 
 Exit criteria: specs 001–012 implemented with unit tests and the netns
 integration suite green on a Linux VM; the manual checklists in

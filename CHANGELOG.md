@@ -9,6 +9,13 @@ when one exists, and GitHub's generated notes otherwise.
 
 ## [Unreleased]
 
+## [0.2.0] - unreleased
+
+Ships once the manual checklists for specs 014–016 in
+`docs/TESTING.md` have passed on real hosts (`docs/roadmap/sprints.md`,
+sprint 8; spec 013 is in 0.1.0); the tag replaces "unreleased" with the
+date.
+
 ### Added
 
 - IPv6 overlay (spec 015): every peer gets an IPv6 address next to its
@@ -49,105 +56,53 @@ when one exists, and GitHub's generated notes otherwise.
   audit rows, uptime. Counts only, never a name, address or key; no
   new dependency.
 
-- Relay nodes, server side (spec 016, still without the relay node
-  itself): `thawr admin relay token|list|show|delete` and the matching
-  admin API (`GET /api/v1/relays`, `POST /api/v1/relays/tokens`,
-  `DELETE /api/v1/relays/{id}`, admins only), `relay.ticket_ttl` in
-  the config (default `1h`, 5m to 24h), and the metric
-  `thawr_relay_nodes{state="online|offline"}`. A token can be created
-  and a relay deleted, but nothing can register yet: `thawr relay`
-  comes with a later change.
-
-- Relay nodes, the server's side of the wire (spec 016): the gRPC
-  service `RelayControl` on the existing listener. `Register` turns a
-  one-time relay token into a relay id and secret; `Attach` is the
-  relay's one stream, authenticated with that secret, over which it
-  reports heartbeats and asks the server to check a device's ticket,
-  and over which the server sends the keys an admitted device may
-  reach, every later change to that set, and a revocation when the
-  device is deleted or rotates its key. A relay secret opens nothing
-  on the `Control` service and a node secret nothing here. Devices
-  are not told about relay nodes yet, so nothing changes for them.
-
-- Relay nodes, the relay's side of a device connection (spec 016, not
-  yet reachable from a command): the relay server can admit a device
-  by the ticket from its netmap instead of a node secret, asking the
-  server to check it, and forwards between the keys the server named
-  for that device. Without the server's answer nobody is let in.
-  `thawr relay` itself follows.
-- Relay nodes, the node itself (spec 016, not yet reachable from a
-  command): `internal/relaynode` registers a relay with a one-time
-  relay token over the pinned connection, keeps its secret and the
-  TLS key of its own listener in a state directory (0700, files
-  0600), and holds the control stream to the server with heartbeats
-  and reconnects. When the server is lost the node admits nobody,
-  keeps its sessions for the grace period (5 min by default) and
-  then closes them. The server now answers a relay's `hello` with
-  `attached`, and a relay's `closed` report names the admission it
-  covers, so a device that came back in the meantime stays tracked.
-- `thawr relay up | status | down` (spec 016): a standalone relay node
-  from the same binary. `relay up --server … --token … --fingerprint
-  sha256:… --public-url https://host:port` registers the host with a
-  token from `thawr admin relay token` and runs the node; later starts
-  need no flags. Without `--fingerprint` the command shows the
-  server's and stops, as `client up` does, so it can be compared with
-  the one the server printed. `relay status [--json]` shows the server
-  connection, sessions, frames, bytes, drops and the grace period
-  left, and exits 0 attached, 1 server unreachable, 2 usage, 3 not
-  running. `relay down` stops it and waits until it has; `--forget`
-  then removes the registration. Clients do not use relay nodes yet.
-- `thawr relay install | uninstall | start | stop` (spec 016): the
-  relay node as a system service, `thawr-relay`, on systemd, launchd
-  and the Windows service manager. `relay install --server … --token …
-  --fingerprint sha256:… --public-url https://host:port` registers
-  first and then writes the service definition, which never contains
-  the token; a relay that already ran in the foreground is installed
-  as it is. `relay uninstall` keeps the registration, `--purge --yes`
-  removes it together with the node's TLS key. On Linux the relay's
-  socket is now `/var/run/thawr-relay/relay.sock`, in a directory of
-  its own, so that a client service stopping on the same host does not
-  remove it.
-- Clients use relay nodes (spec 016). A client says it can in `Enroll`
-  and `Sync`, takes the online relay nodes and its tickets from the
-  netmap, measures them while it relays, keeps its session on the
-  fastest one (its home relay, the server's relay when no node
-  answers) and reports it with its endpoints. A relayed peer is sent
-  through that peer's home relay, and through the server's relay while
-  the peer's home cannot be reached. `client status` shows
-  `relay (riyadh-1)` for a peer relayed through a node; `--json` adds
-  `relay` per peer and `home_relay` (relay names, empty for the
-  server's relay).
-
-- Admin UI: a "Relays" table under the peers table lists the
-  registered relay nodes with URL, online or offline since, sessions,
-  version and registration time (spec 016); admins only, like the API
-  behind it.
-
-- Home relays (spec 016): a device that can use relay nodes names
-  the relay it keeps a session on in `ReportEndpoints` (`home_relay`),
-  and the netmap carries it per peer (`NetPeer.home_relay`) for
-  receivers that hold a ticket for that relay; a change moves the
-  netmap generation. Everyone else, and every peer whose relay is not
-  online, reads as the server's own relay, as before. A relay node's
-  report that a device sends to a peer with no session there now asks
-  that peer to reach back, the way the server's relay already does.
-  No released client reports a home yet.
-
-- Relay nodes in the netmap (spec 016): a client that sends
-  `relay_nodes` in `Enroll` and `Sync` gets the online relay nodes,
-  sorted by name, each with its URL, certificate fingerprint and a
-  ticket for that device at that relay. Other clients get a netmap
-  without them, as before, and a device whose client stops sending the
-  flag loses its tickets. The database moves to schema version 9
-  (`peers.relay_capable`). No released client sends the flag yet.
-
-- Groundwork for standalone relay nodes (spec 016): the database
-  moves to schema version 8 with tables for relays, their one-time
-  registration tokens and the tickets devices will present to them.
-  Nothing uses them yet and no command changes. As with every schema
-  change, a database this version has opened is refused by an older
-  binary, and a backup taken from it restores only on this version or
-  newer.
+- Standalone relay nodes (spec 016): `thawr relay` runs the relay
+  on a host of its own, near the traffic, while the relay inside the
+  server stays the default and the fallback.
+  - On the server: `thawr admin relay token|list|show|delete`, the
+    matching admin API (`GET /api/v1/relays`, `POST
+    /api/v1/relays/tokens`, `DELETE /api/v1/relays/{id}`, admins only),
+    a "Relays" table in the admin UI, the audit actions `relay.token`,
+    `relay.register` and `relay.delete`, `relay.ticket_ttl` in the
+    config (default `1h`, 5m to 24h), the metric
+    `thawr_relay_nodes{state="online|offline"}`, and the gRPC service
+    `RelayControl` on the existing listener, over which a node
+    registers with a one-time relay token and keeps one authenticated
+    stream. A relay token enrols no peer and a peer token registers
+    no relay.
+  - The node: `thawr relay up --server … --token … --fingerprint
+    sha256:… --public-url https://host:port` registers the host and
+    runs it; later starts need no flags. It pins the server's
+    certificate as a client does, keeps its secret and the TLS key of
+    its own listener in a state directory (0700, files 0600), and
+    opens one TCP port and nothing else. Devices are admitted by a
+    ticket from their netmap, never by their node secret, after the
+    server has checked it, and frames go only between keys the server
+    named for that device. When the server is lost the node admits
+    nobody, keeps its sessions for the grace period (`--server-grace`,
+    5 min by default) and then closes them. `relay status [--json]`
+    shows the server connection, sessions, frames, bytes, drops and
+    the grace period left, and exits 0 attached, 1 server unreachable,
+    2 usage, 3 not running; `relay down [--forget]` stops it.
+    `thawr relay install | uninstall | start | stop` run it as the
+    service `thawr-relay` on systemd, launchd and the Windows service
+    manager; the service definition never holds the token.
+  - Clients: a client says in `Enroll` and `Sync` that it can use
+    relay nodes and then gets the online ones in its netmap, each with
+    URL, certificate fingerprint and a ticket for that device. It
+    measures them while it relays, keeps its session on the fastest
+    one (its home relay; the server's relay when no node answers),
+    reports it with its endpoints, and sends to a relayed peer through
+    that peer's home, or through the server's relay while that home
+    cannot be reached. `client status` shows `relay (relay-1)` for a
+    peer relayed through a node; `--json` adds `relay` per peer and
+    `home_relay`. Clients from before this release keep using the
+    server's relay and still reach everyone.
+  - The database moves to schema version 9 (relays, relay tokens,
+    tickets, `peers.relay_capable`). As with every schema change, a
+    database this version has opened is refused by an older binary,
+    and a backup taken from it restores only on this version or
+    newer.
 
 ### Changed
 

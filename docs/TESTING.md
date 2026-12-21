@@ -455,3 +455,59 @@ says otherwise.
    IPv4 only (no IPv6 in its status) and other peers do not list an
    IPv6 address for it; a server there logs that the hub has no IPv6
    address and keeps serving IPv4.
+
+## Manual checklist for relay nodes (spec 016)
+
+Needs the VPS server, a second VPS for the relay (port 443 open, a DNS
+name such as `relay-1.example.com`), and two Linux devices on different
+networks, both upgraded. To force the pair onto a relay, block direct
+UDP on one of them: `sudo iptables -I OUTPUT ! -o lo -p udp ! --dport
+53 -j DROP` (remove it with `-D` at the end).
+
+1. On the server: `sudo thawr admin relay token --name relay-1` prints
+   the token id, the name and the token once; `admin audit --action
+   relay.token` has the row and no token in it. Using the token with
+   `client up` is refused with the same message as an unknown token,
+   and an enrolment token is refused by `relay up`.
+2. On the relay host: `sudo thawr relay up --server https://<server>
+   --token <token> --public-url https://relay-1.example.com:443`
+   without `--fingerprint` shows the server's fingerprint and stops;
+   compare it with `server ready` and run again with `--fingerprint
+   sha256:...`. Within 10 s `admin relay list` shows `relay-1` online
+   with version and URL, `admin relay show relay-1` the fingerprint,
+   and `relay status` reads `attached for ...`. `ls -la
+   /var/lib/thawr-relay` shows the directory 0700 and `relay.secret`
+   and `tls.key` 0600; `journalctl` and the status show no token,
+   secret or ticket. The admin UI's "Relays" table lists it. `ss
+   -lntu` on the relay host shows only TCP 443.
+3. With UDP blocked on one device: both devices' `client status
+   --json` show `"home_relay": "relay-1"`, and the peer line of
+   `client status` reads `relay (relay-1)`. `ping <peer>.thawr` answers; `relay status`
+   shows two sessions and the frame count rising; on the server,
+   `thawr_relay_frames_total{relay="server"}` in `/metrics` stays put
+   while `thawr_relay_frames_total{relay="<relay id>"}` rises.
+4. Remove the policy grant between the two devices and `admin policy
+   reload`: the ping stops within 5 s and `relay status` counts the
+   frames under visibility violations or drops. Restore the grant.
+5. `sudo thawr relay down` on the relay host prints `relay stopped`;
+   the ping continues within 15 s, the peer line reads `relay`, and
+   the server's relay frame counter rises. `relay up` again (no flags
+   needed) and both devices move back to `relay-1` within a few
+   minutes.
+6. Stop the server (`systemctl stop thawr-server`): `relay status`
+   reads `unreachable for ...; sessions are kept for another ...` and
+   the ping keeps answering; a third device that was not on the relay
+   cannot reach anyone through it. After the grace period (5 min, or
+   `--server-grace`) the sessions are closed. Start the server again:
+   the relay reattaches and the devices return to it.
+7. A device still on 0.1 and an upgraded one reach each other through
+   the server's relay; the old one's `client status` names no relay.
+8. Service: `relay down --forget`, `admin relay delete relay-1`, a new
+   token, then `sudo thawr relay install --server ... --token ...
+   --fingerprint ... --public-url ...`: `systemctl status thawr-relay`
+   is active, the unit file holds no token, `relay stop` and `relay
+   start` work, and after a reboot the relay is online again. `relay
+   uninstall --purge --yes` removes the service and the state
+   directory's secrets; `admin relay delete relay-1` drops it from
+   every netmap within one generation and `admin audit --action
+   relay.delete` has the row.
