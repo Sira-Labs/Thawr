@@ -11,10 +11,11 @@ when one exists, and GitHub's generated notes otherwise.
 
 ## [0.2.0] - unreleased
 
-Ships once the manual checklists for specs 014–016 in
-`docs/TESTING.md` have passed on real hosts (`docs/roadmap/sprints.md`,
-sprint 8; spec 013 is in 0.1.0); the tag replaces "unreleased" with the
-date.
+<!-- Ships once the manual checklists for specs 014–016 in
+docs/TESTING.md have passed on real hosts (docs/roadmap/sprints.md,
+sprint 8; spec 013 is in 0.1.0). Before the tag, replace "unreleased"
+in the heading with the date: the release workflow publishes this
+section as it is. -->
 
 ### Added
 

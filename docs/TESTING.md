@@ -461,8 +461,11 @@ says otherwise.
 Needs the VPS server, a second VPS for the relay (port 443 open, a DNS
 name such as `relay-1.example.com`), and two Linux devices on different
 networks, both upgraded. To force the pair onto a relay, block direct
-UDP on one of them: `sudo iptables -I OUTPUT ! -o lo -p udp ! --dport
-53 -j DROP` (remove it with `-D` at the end).
+UDP on one of them on its uplink only, so traffic inside `thawr0`
+still flows: `sudo iptables -I OUTPUT -o <uplink> -p udp ! --dport 53
+-j DROP`, with `<uplink>` the interface of its default route (`ip
+route show default`); remove it at the end with the same rule and
+`-D` instead of `-I`.
 
 1. On the server: `sudo thawr admin relay token --name relay-1` prints
    the token id, the name and the token once; `admin audit --action
@@ -478,17 +481,24 @@ UDP on one of them: `sudo iptables -I OUTPUT ! -o lo -p udp ! --dport
    and `relay status` reads `attached for ...`. `ls -la
    /var/lib/thawr-relay` shows the directory 0700 and `relay.secret`
    and `tls.key` 0600; `journalctl` and the status show no token,
-   secret or ticket. The admin UI's "Relays" table lists it. `ss
-   -lntu` on the relay host shows only TCP 443.
-3. With UDP blocked on one device: both devices' `client status
-   --json` show `"home_relay": "relay-1"`, and the peer line of
-   `client status` reads `relay (relay-1)`. `ping <peer>.thawr` answers; `relay status`
-   shows two sessions and the frame count rising; on the server,
+   secret or ticket. The admin UI's "Relays" table lists it. `sudo ss
+   -lntup | grep thawr` on the relay host shows one TCP listener on
+   443 and nothing else.
+3. With UDP blocked on one device, start `ping <peer>.thawr` and
+   leave it running: the first echoes may be lost while the pair
+   chooses a relay, since a peer without traffic does not relay. Then
+   both devices' `client status --json` show `"home_relay":
+   "relay-1"`, the peer line of `client status` reads `relay
+   (relay-1)`, the ping answers, and `relay status` shows two
+   sessions and the frame count rising; on the server,
    `thawr_relay_frames_total{relay="server"}` in `/metrics` stays put
    while `thawr_relay_frames_total{relay="<relay id>"}` rises.
 4. Remove the policy grant between the two devices and `admin policy
-   reload`: the ping stops within 5 s and `relay status` counts the
-   frames under visibility violations or drops. Restore the grant.
+   reload`: the ping stops within 5 s and neither device's `client
+   status` lists the other any more. The relay's drop and violation
+   counters need not move: the devices may stop sending before a frame
+   reaches the relay (the relay's refusal itself is covered by unit
+   tests). Restore the grant and the ping answers again.
 5. `sudo thawr relay down` on the relay host prints `relay stopped`;
    the ping continues within 15 s, the peer line reads `relay`, and
    the server's relay frame counter rises. `relay up` again (no flags
