@@ -461,11 +461,11 @@ says otherwise.
 Needs the VPS server, a second VPS for the relay (port 443 open, a DNS
 name such as `relay-1.example.com`), and two Linux devices on different
 networks, both upgraded. To force the pair onto a relay, block direct
-UDP on one of them on its uplink only, so traffic inside `thawr0`
-still flows: `sudo iptables -I OUTPUT -o <uplink> -p udp ! --dport 53
--j DROP`, with `<uplink>` the interface of its default route (`ip
-route show default`); remove it at the end with the same rule and
-`-D` instead of `-I`.
+UDP on one of them on every interface except `thawr0` and loopback,
+so traffic inside the overlay still flows: first `sudo iptables -I
+OUTPUT ! -o lo -p udp ! --dport 53 -j DROP`, then `sudo iptables -I
+OUTPUT -o thawr0 -j ACCEPT`, which goes above it. Remove both at the
+end with the same rules and `-D` instead of `-I`.
 
 1. On the server: `sudo thawr admin relay token --name relay-1` prints
    the token id, the name and the token once; `admin audit --action
