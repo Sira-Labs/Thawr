@@ -938,6 +938,21 @@ tree that followed. One commit each, highest severity first.
         `/metrics` instead and requires that it does not move while
         the pair pings through the node, which the node's own counters
         show. The spec's acceptance criterion says so now.
+- [ ] **S8-5 Release 0.2.0** — the run's part is done (2026-12-22):
+      `CHANGELOG.md` has the `[0.2.0]` section and
+      `docs/TESTING.md` the manual checklist for spec 016. The
+      checklists on real hosts and the `v0.2.0` tag are the owner's
+      (see Open owner items).
+      - The eleven spec 016 entries, written one story at a time and
+        full of "not yet reachable", are one entry with three parts
+        (server, node, clients) and the schema note, since the
+        release workflow publishes the section as the release notes.
+      - The `[0.2.0]` heading says "unreleased" like `[0.1.0]`, and
+        the section names checklists 014–016: spec 013 is already
+        listed under 0.1.0.
+      - The spec 016 checklist forces a relayed pair by dropping
+        outbound UDP on one device instead of asking for two
+        symmetric NATs, which few owners have at hand.
       - S8-4c: a device the node cannot check is refused with a
         random ticket from a client namespace: 401 while the server
         is up, 503 once it is gone. A real ticket would replace the
@@ -1310,6 +1325,10 @@ tree that followed. One commit each, highest severity first.
   for required checks and a run cannot read or change the rule; until
   then a run turns auto-merge off by hand when another check is red,
   which fails if the merge happens first. Blocks nothing.
+- Owner: run the manual checklists for specs 014–016 in
+  `docs/TESTING.md` on real hosts and tag `v0.2.0` (a stable tag).
+  Blocks S8-5 and the close of sprint 8; until then runs go on with
+  sprint 9 (spec 017) and the `[0.2.0]` section stays "unreleased".
 
 ## Phase 2 candidates (scheduled as specs 014–021 in `docs/roadmap/`)
 
