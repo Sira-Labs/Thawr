@@ -206,11 +206,14 @@ provider.
   generation, as adding a user to a group in the file does. The
   expansion reads only enabled users, so a disabled user's `oidc:`
   access ends within one generation.
-- Membership is what the provider said at the user's last login
-  attempt that passed the token checks. It is not refreshed in the
-  background (the server never calls the provider on its own), so a
-  person removed from a group, or from the provider altogether, keeps
-  the group's access until they try to log in again or an admin acts:
+- Stored membership is what the provider said at the user's last
+  login whose token passed every check: the token's groups after a
+  successful login, and no groups after one refused by
+  `allowed_groups`. It is not refreshed in the background (the server
+  never calls the provider on its own), and an attempt whose token
+  fails a check changes nothing. So a person removed from a group, or
+  from the provider altogether, keeps the group's access until their
+  next login with a valid token or until an admin acts:
   `thawr admin user groups clear <name>` removes the groups, `admin
   user disable <name>` ends everything. Someone removed from the
   provider never logs in again, so for them only the admin ends it.
@@ -290,7 +293,7 @@ existing row gets weaker.
 | A stolen authorization code or a replayed callback | PKCE with a server-held verifier, a one-use `state` bound to the browser by a cookie, and the ID token's `nonce`; a code without the verifier is worthless |
 | An ID token from another client or issuer | `iss`, `aud`, `azp`, `exp` and the signature against the issuer's keys are checked; `alg: none` and HMAC are refused |
 | The provider is down | Only the OIDC button fails. Local logins, the admin socket, enrolment and the data plane do not depend on it |
-| A person is removed at the provider | They cannot start a new OIDC login. Their current Thawr session lasts until it expires (12 h), their stored `oidc:` groups until an admin clears them, and a linked local password keeps working. `thawr admin user disable <name>` ends all three at once (and recompiles the policy). `admin user groups clear <name>` and `admin user unlink <name>` end only the group access (unlink also removes the link); both leave the role, the session and any password as they are. Stated in the docs |
+| A person is removed at the provider | They cannot start a new OIDC login. Their current Thawr session lasts until it expires (12 h), their stored `oidc:` groups until an admin clears them, and a linked local password keeps working. `thawr admin user disable <name>` ends all three: the session and the password at the next request, the group access within one netmap generation (the last enabled admin cannot be disabled). `admin user groups clear <name>` and `admin user unlink <name>` end only the group access (unlink also removes the link); both leave the role, the session and any password as they are. Stated in the docs |
 | Someone floods `/oidc/login` | Rate limited per client address; at worst a pending attempt is evicted from the 1 000-entry table and that person starts the login again. Nothing is created before a valid callback |
 | The client secret leaks | It lets the holder act as Thawr towards the provider, not log in to Thawr; it is read from a 0600 file or the environment and never logged or backed up |
 
