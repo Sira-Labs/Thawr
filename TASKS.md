@@ -938,21 +938,6 @@ tree that followed. One commit each, highest severity first.
         `/metrics` instead and requires that it does not move while
         the pair pings through the node, which the node's own counters
         show. The spec's acceptance criterion says so now.
-- [ ] **S8-5 Release 0.2.0** — the run's part is done (2026-12-22):
-      `CHANGELOG.md` has the `[0.2.0]` section and
-      `docs/TESTING.md` the manual checklist for spec 016. The
-      checklists on real hosts and the `v0.2.0` tag are the owner's
-      (see Open owner items).
-      - The eleven spec 016 entries, written one story at a time and
-        full of "not yet reachable", are one entry with three parts
-        (server, node, clients) and the schema note, since the
-        release workflow publishes the section as the release notes.
-      - The `[0.2.0]` heading says "unreleased" like `[0.1.0]`, and
-        the section names checklists 014–016: spec 013 is already
-        listed under 0.1.0.
-      - The spec 016 checklist forces a relayed pair by dropping
-        outbound UDP on one device instead of asking for two
-        symmetric NATs, which few owners have at hand.
       - S8-4c: a device the node cannot check is refused with a
         random ticket from a client namespace: 401 while the server
         is up, 503 once it is gone. A real ticket would replace the
@@ -1303,6 +1288,50 @@ tree that followed. One commit each, highest severity first.
         by measured latency" without saying who measures).
       - Relay nodes pin nothing but the fingerprint in the netmap; no
         ACME for them.
+- [ ] **S8-5 Release 0.2.0** — the run's part is done (2026-12-22):
+      `CHANGELOG.md` has the `[0.2.0]` section and
+      `docs/TESTING.md` the manual checklist for spec 016. The
+      checklists on real hosts and the `v0.2.0` tag are the owner's
+      (see Open owner items).
+      - The eleven spec 016 entries, written one story at a time and
+        full of "not yet reachable", are one entry with three parts
+        (server, node, clients) and the schema note, since the
+        release workflow publishes the section as the release notes.
+      - The `[0.2.0]` heading says "unreleased" like `[0.1.0]`, and
+        the section names checklists 014–016: spec 013 is already
+        listed under 0.1.0.
+      - The spec 016 checklist forces a relayed pair by dropping
+        outbound UDP on one device instead of asking for two
+        symmetric NATs, which few owners have at hand.
+
+## Sprint 9 — OIDC provider
+
+- [ ] **017 OIDC provider** — `docs/specs/017-oidc-provider.md`
+      S9-1 done (spec, 2026-12-24). Next: S9-2 (config, migration
+      0010, `control.IdentityProvider`, the go-oidc provider, mapping
+      and group storage).
+      - A user is found by `(issuer, sub)` only. A first login whose
+        name already belongs to a user is refused, not linked: linking
+        by name would let anyone who can choose their name at the
+        provider take over a local account. `admin user link` links
+        on purpose.
+      - Provider groups reach the policy as `oidc:<group>` members of
+        a file group (sprint plan S9-4), stored at each login. The
+        server never calls the provider on its own (ADR 0006), so
+        membership is what the last login said, and admins can clear
+        it; no background sync.
+      - `admin_groups` sets the role at every login, but never demotes
+        the last enabled admin, so an IdP change cannot lock the
+        server's admins out; empty, roles stay local.
+      - `preferred_username` is lowered and `.`/`_` become `-`, a
+        documented rule, then must pass the user-name rule; anything
+        else is refused rather than rewritten further.
+      - Users have no disable command yet, which the answer to "a
+        person is removed at the provider" needs: S9-3 adds `admin
+        user show | disable | enable`.
+      - Spec 017 changes no ADR: OIDC stays optional, behind
+        `control.IdentityProvider`, and gates nothing but its own
+        button.
 
 ## Nightly runs (ADR 0007)
 
