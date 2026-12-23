@@ -1326,9 +1326,18 @@ tree that followed. One commit each, highest severity first.
       - `preferred_username` is lowered and `.`/`_` become `-`, a
         documented rule, then must pass the user-name rule; anything
         else is refused rather than rewritten further.
-      - Users have no disable command yet, which the answer to "a
-        person is removed at the provider" needs: S9-3 adds `admin
-        user show | disable | enable`.
+      - Users have no disable or role command yet, which the answer
+        to "a person is removed at the provider" needs: S9-3 adds
+        `admin user show | disable | enable | role`, and disable,
+        enable and unlink recompile the policy.
+      - A login refused by `allowed_groups`, with a token that passed
+        every check, still replaces the stored groups (clears them)
+        and the role: otherwise leaving the allowed group would keep
+        the `oidc:` access forever.
+      - The server does not contact the provider at start (offline
+        first); an unreachable provider shows up at the first OIDC
+        login. `redirect_url` keeps the path `/oidc/callback`, so the
+        state cookie's path always matches.
       - Spec 017 changes no ADR: OIDC stays optional, behind
         `control.IdentityProvider`, and gates nothing but its own
         button.

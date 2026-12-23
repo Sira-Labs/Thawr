@@ -40,8 +40,10 @@ the day Keycloak is down, I still log in with my local password.
   external subject to a local user. The policy engine still sees only
   users, groups and tags.
 - Local users and the admin socket always work. A server can be built
-  and run with the cable unplugged; with `auth.oidc` configured and the
-  provider unreachable it starts the same way and logs one warning.
+  and run with the cable unplugged; with `auth.oidc` configured it
+  starts without contacting the provider at all, so an unreachable
+  provider changes nothing until someone presses the button, which
+  then fails with a page saying so and a `warn` log line.
 
 ## Configuration
 
@@ -69,8 +71,14 @@ auth:
   issuer is accepted for tests and logged as a warning), `client_id`
   non-empty, exactly one of `client_secret_file` and the environment
   variable, the file 0600 or stricter on Unix, `redirect_url` `https`
-  if set, claims non-empty except `groups_claim`, group names without
-  whitespace. `thawr server --check` runs the same checks and does not
+  if set and with the path `/oidc/callback` exactly (only scheme, host
+  and port may differ, for a reverse proxy in front of the server; a
+  path prefix is not supported, because the state cookie is scoped to
+  `/oidc/`), claims non-empty except `groups_claim`, group names
+  without whitespace. An empty `groups_claim` together with a non-empty
+  `allowed_groups` or `admin_groups` is refused: without a claim there
+  are no groups to test, and the lists would refuse every login or
+  demote every admin. `thawr server --check` runs the same checks and does not
   contact the provider.
 - The secret is read once at start and never logged, echoed by
   `--check`, written into a backup archive (spec 014: `config/` copies
@@ -87,7 +95,11 @@ Authorization code flow with PKCE (S256), as a confidential client.
 2. `GET /oidc/login` creates a login attempt: `state` (32 random
    bytes), `nonce` (32 random bytes) and a PKCE verifier, kept in a
    server-side table for 10 minutes and at most 1 000 entries (the
-   oldest goes first). It sets the cookie `thawr_oidc` (the state;
+   oldest goes first). The route is rate limited per client address
+   with the limiter of the password login (10 attempts in 15 min,
+   then delayed), so one client cannot fill the table and push out
+   other people's pending attempts; an evicted attempt only means its
+   callback fails and that person starts again. It sets the cookie `thawr_oidc` (the state;
    `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/oidc/`, 10 min) and
    redirects (302) to the provider's authorization endpoint with
    `response_type=code`, `client_id`, `redirect_uri`, `scope`, `state`,
@@ -103,7 +115,9 @@ Authorization code flow with PKCE (S256), as a confidential client.
    go-oidc against the discovery keys: signature (RS256, ES256 and
    EdDSA; `none` and HMAC refused), `iss`, `aud` containing
    `client_id`, `azp` when present, `exp`, `iat` no more than 5 min in
-   the future, and `nonce`. Claims come from the ID token; the
+   the future, `nonce`, and `sub` a non-empty string (checked by Thawr,
+   since go-oidc does not); a token failing any check is refused
+   before any lookup. Claims come from the ID token; the
    userinfo endpoint is not called.
 4. Mapping (below) yields a local user or a refusal. On success a
    session is created exactly as for a password login (`Sessions`,
@@ -147,12 +161,19 @@ provider.
   linked it first.
 - **Linking**: `thawr admin user link <name> --oidc-subject <sub>`
   (issuer from the config) links an existing user; `thawr admin user
-  unlink <name>` removes the link. A user can have one link per
-  issuer; a pair belongs to one user. A linked local user keeps its
-  password, if it had one.
+  unlink <name>` removes the link and the user's stored groups (which
+  recompiles the policy, below). It leaves the role and any password
+  as they are: `admin user role <name> member` and `admin user
+  disable <name>` change those. A user can have one link per issuer;
+  a pair belongs to one user. A linked local user keeps its password,
+  if it had one.
 - **Allowed groups**: with `allowed_groups` set, the token's groups
   must contain one of them, or the login is refused, also for a known
-  pair.
+  pair. A refused login of a known pair whose token passed every check
+  still clears the user's stored groups and, with `admin_groups` set,
+  applies the role from the token's groups (the last-admin rule
+  holds), so leaving the allowed group takes away the `oidc:` access
+  at the next attempt. A token that failed a check changes nothing.
 - **Role**: with `admin_groups` set, every login sets the role from the
   groups (`admin` if any matches, else `member`), so removing someone
   from the group at the provider demotes them at their next login. With
@@ -180,14 +201,20 @@ provider.
   is valid when OIDC is off and matches nobody; `admin policy check`
   says so as a warning, not an error, so one policy file works on
   servers with and without a provider.
-- A change in a user's stored groups recompiles the policy and moves
-  the netmap generation, as adding a user to a group in the file does.
-- Membership is what the provider said at the user's last login. It is
-  not refreshed in the background (the server never calls the
-  provider on its own), so a person removed from a group at the
-  provider keeps the group's access until their next login or until an
-  admin removes it with `thawr admin user groups clear <name>`. This
-  is documented next to the example and in the threat model.
+- A change in a user's stored groups, `admin user disable | enable`
+  and `admin user unlink` recompile the policy and move the netmap
+  generation, as adding a user to a group in the file does. The
+  expansion reads only enabled users, so a disabled user's `oidc:`
+  access ends within one generation.
+- Membership is what the provider said at the user's last login
+  attempt that passed the token checks. It is not refreshed in the
+  background (the server never calls the provider on its own), so a
+  person removed from a group, or from the provider altogether, keeps
+  the group's access until they try to log in again or an admin acts:
+  `thawr admin user groups clear <name>` removes the groups, `admin
+  user disable <name>` ends everything. Someone removed from the
+  provider never logs in again, so for them only the admin ends it.
+  This is documented next to the example and in the threat model.
 - Devices are owned by users as before; the `src` of a rule matches a
   device through its owner, so the groups reach devices the user
   enrolled.
@@ -223,10 +250,12 @@ on a server without `auth.oidc` keeps them and ignores them.
   or `password+oidc`. New: `admin user show <name>` (role, state,
   login methods, the subject and the stored groups) and `admin user
   disable | enable <name>` (audit `user.disable`, `user.enable`; the
-  last enabled admin cannot be disabled), with the matching admin-only
-  REST routes `GET /api/v1/users/{id}` and `POST
-  /api/v1/users/{id}/disable|enable`. REST `GET /api/v1/users` adds `"oidc": {"subject": ...,
-  "groups": [...]}` for admins only.
+  last enabled admin cannot be disabled), `admin user role <name>
+  admin|member` (audit `user.role`; the last enabled admin cannot be
+  demoted) and `admin user groups clear <name>`, with matching
+  admin-only REST routes under `/api/v1/users/{id}`. `GET
+  /api/v1/users` adds `"oidc": {"subject": ..., "groups": [...]}`,
+  for admins only as the route already is.
 - Audit (spec 011): `login.ok` and `login.failed` gain
   `"method": "password"|"oidc"` in their detail; `user.create` from a
   first login carries `"method": "oidc"`; `user.link` and
@@ -236,8 +265,9 @@ on a server without `auth.oidc` keeps them and ignores them.
   the existing `thawr_login_failures_total` keeps counting password
   failures only.
 - The log line `oidc provider configured` at start names the issuer
-  and the client id; `oidc discovery failed` names the issuer and the
-  error, at most once a minute.
+  and the client id (no request is made then); `oidc discovery
+  failed`, logged when a login finds the provider unreachable, names
+  the issuer and the error, at most once a minute.
 
 ## Admin UI
 
@@ -260,13 +290,16 @@ existing row gets weaker.
 | A stolen authorization code or a replayed callback | PKCE with a server-held verifier, a one-use `state` bound to the browser by a cookie, and the ID token's `nonce`; a code without the verifier is worthless |
 | An ID token from another client or issuer | `iss`, `aud`, `azp`, `exp` and the signature against the issuer's keys are checked; `alg: none` and HMAC are refused |
 | The provider is down | Only the OIDC button fails. Local logins, the admin socket, enrolment and the data plane do not depend on it |
-| A person is removed at the provider | Their Thawr session lasts until it expires (12 h) and their stored groups until their next login; an admin disables the user or clears the groups to cut it short. Stated in the docs |
+| A person is removed at the provider | They cannot start a new OIDC login. Their current Thawr session lasts until it expires (12 h), their stored `oidc:` groups until an admin clears them, and a linked local password keeps working. `thawr admin user disable <name>` ends all three at once (and recompiles the policy); clearing the groups ends only the group access. Stated in the docs |
+| Someone floods `/oidc/login` | Rate limited per client address; at worst a pending attempt is evicted from the 1 000-entry table and that person starts the login again. Nothing is created before a valid callback |
 | The client secret leaks | It lets the holder act as Thawr towards the provider, not log in to Thawr; it is read from a 0600 file or the environment and never logged or backed up |
 
 ## Acceptance criteria
 
-- [ ] A server with `auth.oidc` and no route to the issuer starts,
-      serves clients and local logins, and logs one warning.
+- [ ] A server with `auth.oidc` and no route to the issuer starts
+      without contacting it and serves clients and local logins; the
+      first OIDC login then fails with the "provider unreachable"
+      page and one `warn` line.
 - [ ] Against a fake provider, a first login creates a member linked
       to `(issuer, sub)`, sets a session and lands on `/`; a second
       login after renaming the user at the provider reaches the same
@@ -279,6 +312,10 @@ existing row gets weaker.
 - [ ] `allowed_groups` refuses a user outside them; `admin_groups`
       grants and revokes `admin` at login, except for the last admin.
 - [ ] A user created by OIDC cannot log in with any password.
+- [ ] `admin user disable` takes away a user's `oidc:` access within
+      one netmap generation and `enable` gives it back; `unlink`
+      clears the stored groups.
+- [ ] A token without `sub`, or with an empty one, is refused.
 - [ ] `groups: {devs: ["oidc:eng"]}` gives a user's devices the access
       of `devs` after a login with `eng`, and takes it away after a
       login without it, each within one netmap generation.
@@ -288,20 +325,22 @@ existing row gets weaker.
 ## Test cases
 
 - `internal/config`: `TestOIDCConfig` (table: required keys, https,
-  secret sources, file mode).
+  secret sources, file mode, the callback path, group lists without
+  a claim).
 - `internal/store`: `TestMigration0010`, `TestOIDCIdentities`
   (one link per issuer and user), `TestOIDCGroupsReplace`.
 - `internal/control`: `TestOIDCMapKnownSubject`,
   `TestOIDCMapRefusesTakenName`, `TestOIDCCreateUsersOff`,
   `TestOIDCAllowedGroups`, `TestOIDCAdminGroupsKeepLastAdmin`,
   `TestPasswordlessUserCannotLogin`, `TestPolicyOIDCGroupMembers`,
-  `TestOIDCGroupChangeBumpsGeneration`.
+  `TestOIDCGroupChangeBumpsGeneration`, `TestOIDCDisableBumpsGeneration`,
+  `TestOIDCRefusedLoginClearsGroups`, `TestOIDCUnlinkClearsGroups`.
 - `internal/control/oidc`: against an `httptest` provider with keys
   generated in the test: `TestDiscoveryLazy`, `TestVerifyIDToken`
   (table of bad tokens), `TestPKCE`.
 - `internal/api`: `TestOIDCLoginRedirect`, `TestOIDCCallbackState`,
   `TestOIDCCallbackCreatesSession`, `TestAuthMethods`,
-  `TestOIDCRoutesOffWithoutConfig`.
+  `TestOIDCRoutesOffWithoutConfig`, `TestOIDCLoginRateLimited`.
 - `internal/server`: `TestServerStartsWithUnreachableIssuer`.
 
 ## Delivery
@@ -312,7 +351,8 @@ One story each, in this order (sprint 9 of `docs/roadmap/sprints.md`):
    go-oidc provider and the fake for tests, mapping and group storage;
    nothing reachable from the UI yet.
 2. S9-3 — REST routes, the login button, `admin user link | unlink |
-   show | disable | enable`, the users column, audit and metrics.
+   show | disable | enable | role`, the users column, audit and
+   metrics.
 3. S9-4 — `oidc:` members in policy groups, the generation bump, the
    `admin policy check` warning, `admin user groups clear`.
 4. S9-5 — README "Identity" paragraph, ARCHITECTURE §3, the threat
