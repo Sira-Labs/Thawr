@@ -1334,6 +1334,10 @@ tree that followed. One commit each, highest severity first.
         every check, still replaces the stored groups (clears them)
         and the role: otherwise leaving the allowed group would keep
         the `oidc:` access forever.
+      - Disabling a user (new in S9-3) also deletes their unused
+        enrolment tokens and makes the compiler treat them as absent
+        for owner-based selectors; their devices stay registered and
+        keep `tag:`/`peer:` access, which belongs to the device.
       - The server does not contact the provider at start (offline
         first); an unreachable provider shows up at the first OIDC
         login. `redirect_url` keeps the path `/oidc/callback`, so the
