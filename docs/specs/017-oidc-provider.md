@@ -102,8 +102,10 @@ Authorization code flow with PKCE (S256), as a confidential client.
    a token bucket of 10 starts per minute per address, taken and
    counted in the same locked step, so concurrent starts cannot slip
    past it, and at most 10 pending attempts per address, a further
-   start replacing that address's own oldest. Filling the table thus
-   takes 100 addresses; what is left is accepted: an evicted attempt
+   start replacing that address's own oldest. Filling an empty table
+   thus takes 100 addresses; once it is full, any start from a new
+   address evicts the oldest attempt, whoever made it, and clients
+   behind one proxy share one address's ten. That is accepted: an evicted attempt
    only means its callback fails and that person starts again. It sets the cookie `thawr_oidc` (the state;
    `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/oidc/`, 10 min) and
    redirects (302) to the provider's authorization endpoint with
@@ -261,14 +263,20 @@ on a server without `auth.oidc` keeps them and ignores them.
   disable | enable <name>` (audit `user.disable`, `user.enable`; the
   last enabled admin cannot be disabled). Disabling a user ends their
   sessions at the next request, refuses their password and OIDC
-  logins, deletes their unused enrolment tokens, and makes the policy
-  compiler treat them as absent: selectors that reach a device through
-  its owner (`user:`, `group:`, `oidc:` groups, `self`) no longer
-  match that user's devices, within one netmap generation. The devices
-  stay registered and keep what reaches them by `tag:` or `peer:`,
-  which belong to the device, not the person; `thawr admin peer
-  delete` removes them. Enabling restores the policy matches, not the
-  deleted tokens. `admin user role <name>
+  logins, deletes their unused enrolment tokens, and isolates their
+  devices: within one netmap generation the policy compiler lets no
+  rule match a device whose owner is disabled, as source or
+  destination, whatever the selector (`*`, CIDR, routes, `internet`,
+  `tag:` and `peer:` included), so those devices see no peers and no
+  peer sees them. They stay registered; `thawr admin peer delete`
+  removes them, and an unowned device (a server addressed by tags) is
+  never affected. The disable, the token deletion and the owner-state
+  check of token creation run in one store transaction, and token
+  creation (`Tokens.Create`) reads the owner's state in its own
+  transaction, so a token request that raced the disable fails;
+  enrolment (`Enroll`) refuses a token whose owner is disabled with
+  the same message as an unknown token. Enabling restores the policy
+  matches, not the deleted tokens. `admin user role <name>
   admin|member` (audit `user.role`; the last enabled admin cannot be
   demoted) and `admin user groups clear <name>`, with matching
   admin-only REST routes under `/api/v1/users/{id}`. `GET
@@ -308,8 +316,8 @@ existing row gets weaker.
 | A stolen authorization code or a replayed callback | PKCE with a server-held verifier, a one-use `state` bound to the browser by a cookie, and the ID token's `nonce`; a code without the verifier is worthless |
 | An ID token from another client or issuer | `iss`, `aud`, `azp`, `exp` and the signature against the issuer's keys are checked; `alg: none` and HMAC are refused |
 | The provider is down | Only the OIDC button fails. Local logins, the admin socket, enrolment and the data plane do not depend on it |
-| A person is removed at the provider | They cannot start a new OIDC login. Their current Thawr session lasts until it expires (12 h), their stored `oidc:` groups until an admin clears them, and a linked local password keeps working. `thawr admin user disable <name>` ends all three: the session and the password at the next request, the group access within one netmap generation (the last enabled admin cannot be disabled). `admin user groups clear <name>` and `admin user unlink <name>` end only the group access (unlink also removes the link); both leave the role, the session and any password as they are. Stated in the docs |
-| Someone floods `/oidc/login` | 10 starts per minute and 10 pending attempts per client address, checked and counted in one step; evicting other people's attempts takes 100 addresses, and an evicted person only starts the login again (accepted). Behind a reverse proxy the limits are shared by all. Nothing is created before a valid callback |
+| A person is removed at the provider | They cannot start a new OIDC login. Their current Thawr session lasts until it expires (12 h), their stored `oidc:` groups until an admin clears them, and a linked local password keeps working. `thawr admin user disable <name>` ends all three and more: the session and the password at the next request, and within one netmap generation every grant of the user's devices, whatever the rule (the last enabled admin cannot be disabled). `admin user groups clear <name>` and `admin user unlink <name>` end only the group access (unlink also removes the link); both leave the role, the session and any password as they are. Stated in the docs |
+| Someone floods `/oidc/login` | 10 starts per minute and 10 pending attempts per client address, checked and counted in one step; filling an empty table takes 100 addresses, after which one new address evicts the oldest attempt; an evicted person only starts the login again (accepted). Behind a reverse proxy the limits are shared by all. Nothing is created before a valid callback |
 | The client secret leaks | It lets the holder act as Thawr towards the provider, not log in to Thawr; it is read from a 0600 file or the environment and never logged or backed up |
 
 ## Acceptance criteria
@@ -330,11 +338,12 @@ existing row gets weaker.
 - [ ] `allowed_groups` refuses a user outside them; `admin_groups`
       grants and revokes `admin` at login, except for the last admin.
 - [ ] A user created by OIDC cannot log in with any password.
-- [ ] `admin user disable` takes away the access a user's devices get
-      through `user:`, `group:`, `oidc:` and `self` within one netmap
-      generation, keeps `tag:` access, and deletes the user's unused
-      enrolment tokens; `enable` gives the policy matches back;
-      `unlink` clears the stored groups.
+- [ ] `admin user disable` isolates the user's devices within one
+      netmap generation, even under `src: ["*"]` and `tag:` rules,
+      deletes the user's unused enrolment tokens, makes token creation
+      for them fail and enrolment with an older token of theirs fail;
+      `enable` gives the policy matches back; unowned devices are
+      untouched; `unlink` clears the stored groups.
 - [ ] Eleven concurrent starts of `/oidc/login` from one address
       admit ten, and an address never holds more than ten pending
       attempts.
@@ -357,7 +366,8 @@ existing row gets weaker.
   `TestOIDCAllowedGroups`, `TestOIDCAdminGroupsKeepLastAdmin`,
   `TestPasswordlessUserCannotLogin`, `TestPolicyOIDCGroupMembers`,
   `TestOIDCGroupChangeBumpsGeneration`, `TestOIDCDisableBumpsGeneration`,
-  `TestDisableUserDeletesUnusedTokens`, `TestPolicySkipsDisabledOwner`,
+  `TestDisableUserDeletesUnusedTokens`, `TestPolicyIsolatesDisabledOwner`,
+  `TestTokenCreateRefusesDisabledOwner`, `TestEnrollRefusesDisabledOwnerToken`,
   `TestOIDCRefusedLoginClearsGroups`, `TestOIDCUnlinkClearsGroups`.
 - `internal/control/oidc`: against an `httptest` provider with keys
   generated in the test: `TestDiscoveryLazy`, `TestVerifyIDToken`
