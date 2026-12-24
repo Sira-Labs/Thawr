@@ -270,10 +270,12 @@ on a server without `auth.oidc` keeps them and ignores them.
   `tag:` and `peer:` included), so those devices see no peers and no
   peer sees them. They stay registered; `thawr admin peer delete`
   removes them, and an unowned device (a server addressed by tags) is
-  never affected. The disable, the token deletion and the owner-state
-  check of token creation run in one store transaction, and token
-  creation (`Tokens.Create`) reads the owner's state in its own
-  transaction, so a token request that raced the disable fails;
+  never affected. Token creation (`Tokens.Create`) checks the
+  owner's state and inserts the token in one store transaction; the
+  disable sets the flag and deletes the user's unused tokens in
+  another. SQLite serializes the two writes: if creation commits
+  first, the disable deletes the new token, and if the disable
+  commits first, creation finds the owner disabled and fails;
   enrolment (`Enroll`) refuses a token whose owner is disabled with
   the same message as an unknown token. Enabling restores the policy
   matches, not the deleted tokens. `admin user role <name>
