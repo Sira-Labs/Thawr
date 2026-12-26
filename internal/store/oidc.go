@@ -136,14 +136,33 @@ func scanOIDCIdentity(r rowScanner) (OIDCIdentity, error) {
 // OIDCGroups accesses the oidc_groups table: the provider groups stored
 // per user, which oidc:<group> members of a policy group expand to.
 type OIDCGroups struct {
-	q querier
+	st *Store
 }
 
 // Replace makes groups the user's complete stored set and reports
 // whether the set changed, so the caller knows to recompile the policy.
-// Duplicates in groups count once. ErrNotFound when the user does not
-// exist and groups is not empty.
+// Duplicates in groups count once. It runs in one transaction (the
+// caller's when the Store is bound to one), so a failure leaves the
+// previous set as it was. ErrNotFound when the user does not exist and
+// groups is not empty.
 func (g *OIDCGroups) Replace(ctx context.Context, userID string, groups []string) (bool, error) {
+	if g.st.tx != nil {
+		return g.replace(ctx, userID, groups)
+	}
+	var changed bool
+	err := g.st.InTx(ctx, func(tx *Store) error {
+		var err error
+		changed, err = tx.OIDCGroups().replace(ctx, userID, groups)
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	return changed, nil
+}
+
+func (g *OIDCGroups) replace(ctx context.Context, userID string, groups []string) (bool, error) {
+	q := g.st.q()
 	current, err := g.Of(ctx, userID)
 	if err != nil {
 		return false, err
@@ -152,11 +171,11 @@ func (g *OIDCGroups) Replace(ctx context.Context, userID string, groups []string
 	if slices.Equal(current, want) {
 		return false, nil
 	}
-	if _, err := g.q.ExecContext(ctx, `DELETE FROM oidc_groups WHERE user_id = ?`, userID); err != nil {
+	if _, err := q.ExecContext(ctx, `DELETE FROM oidc_groups WHERE user_id = ?`, userID); err != nil {
 		return false, fmt.Errorf("store: clear oidc groups of user %s: %w", userID, err)
 	}
 	for _, name := range want {
-		_, err := g.q.ExecContext(ctx, `INSERT INTO oidc_groups (user_id, name) VALUES (?, ?)`, userID, name)
+		_, err := q.ExecContext(ctx, `INSERT INTO oidc_groups (user_id, name) VALUES (?, ?)`, userID, name)
 		if isForeignKeyViolation(err) {
 			return false, fmt.Errorf("oidc groups of user %s: %w", userID, ErrNotFound)
 		}
@@ -179,7 +198,7 @@ func (g *OIDCGroups) Members(ctx context.Context, name string) ([]string, error)
 }
 
 func (g *OIDCGroups) names(ctx context.Context, query, arg string) ([]string, error) {
-	rows, err := g.q.QueryContext(ctx, query, arg)
+	rows, err := g.st.q().QueryContext(ctx, query, arg)
 	if err != nil {
 		return nil, fmt.Errorf("store: oidc groups: %w", err)
 	}

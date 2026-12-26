@@ -134,6 +134,35 @@ func TestOIDCGroupsReplace(t *testing.T) {
 	}
 }
 
+// TestOIDCGroupsReplaceIsAtomic: a replacement inside a transaction
+// that fails afterwards leaves the previous set as it was.
+func TestOIDCGroupsReplaceIsAtomic(t *testing.T) {
+	s, ctx := oidcFixture(t)
+	if _, err := s.OIDCGroups().Replace(ctx, "u1", []string{"eng"}); err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("boom")
+	err := s.InTx(ctx, func(tx *Store) error {
+		if changed, err := tx.OIDCGroups().Replace(ctx, "u1", []string{"ops"}); err != nil || !changed {
+			t.Fatalf("replace in tx: %v %v", changed, err)
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("tx: %v", err)
+	}
+	if got, _ := s.OIDCGroups().Of(ctx, "u1"); !slices.Equal(got, []string{"eng"}) {
+		t.Errorf("groups after rollback: %v", got)
+	}
+	// A replacement for a user that is gone fails as a whole, too.
+	if _, err := s.OIDCGroups().Replace(ctx, "nobody", []string{"a", "b"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown user: %v", err)
+	}
+	if m, _ := s.OIDCGroups().Members(ctx, "a"); len(m) != 0 {
+		t.Errorf("rows left by a failed replace: %v", m)
+	}
+}
+
 // TestMigration0010 applies the OIDC tables to a database that stopped
 // at schema version 9 and holds a user.
 func TestMigration0010(t *testing.T) {

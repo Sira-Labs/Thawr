@@ -87,4 +87,4 @@ func (s *Store) OIDCIdentities() *OIDCIdentities { return &OIDCIdentities{q: s.q
 
 // OIDCGroups returns the accessor for the provider groups stored per
 // user (spec 017).
-func (s *Store) OIDCGroups() *OIDCGroups { return &OIDCGroups{q: s.q()} }
+func (s *Store) OIDCGroups() *OIDCGroups { return &OIDCGroups{st: s} }
