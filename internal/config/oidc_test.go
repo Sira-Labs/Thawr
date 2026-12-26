@@ -26,6 +26,19 @@ func secretEnv(v string) func(string) string {
 }
 
 func TestOIDCConfig(t *testing.T) {
+	dir := t.TempDir()
+	secretFile := filepath.Join(dir, "oidc-secret")
+	if err := os.WriteFile(secretFile, []byte("s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	looseFile := filepath.Join(dir, "loose-secret")
+	if err := os.WriteFile(looseFile, []byte("s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(looseFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withFile := func(path string) string { return oidcBase + "    client_secret_file: " + path + "\n" }
 	tests := []struct {
 		name  string
 		yaml  string
@@ -52,9 +65,11 @@ func TestOIDCConfig(t *testing.T) {
 					t.Errorf("redirect: %q", got)
 				}
 			}},
-		{name: "secret file", yaml: oidcBase + "    client_secret_file: /etc/thawr/oidc-secret\n"},
+		{name: "secret file", yaml: withFile(secretFile)},
+		{name: "missing secret file", yaml: withFile(filepath.Join(dir, "absent")), want: "client_secret_file"},
+		{name: "secret file is a directory", yaml: withFile(dir), want: "client_secret_file"},
 		{name: "no secret", yaml: oidcBase, want: "client_secret_file: required"},
-		{name: "two secrets", yaml: oidcBase + "    client_secret_file: /etc/thawr/oidc-secret\n", env: "s", want: "use one of them"},
+		{name: "two secrets", yaml: withFile(secretFile), env: "s", want: "use one of them"},
 		{name: "no client id", yaml: "public_addr: vpn.example.com\nauth:\n  oidc:\n    issuer: https://sso.example.com\n", env: "s", want: "client_id: required"},
 		{name: "http issuer", yaml: strings.Replace(oidcBase, "https://sso.example.com", "http://sso.example.com", 1), env: "s", want: "must use https"},
 		{name: "http issuer on loopback", yaml: strings.Replace(oidcBase, "https://sso.example.com/realms/acme", "http://127.0.0.1:5556/dex", 1), env: "s",
@@ -71,6 +86,8 @@ func TestOIDCConfig(t *testing.T) {
 				}
 			}},
 		{name: "redirect with a prefix", yaml: oidcBase + "    redirect_url: https://example.com/thawr/oidc/callback\n", env: "s", want: "path prefix is not supported"},
+		{name: "redirect with an encoded slash", yaml: oidcBase + "    redirect_url: https://example.com/oidc%2fcallback\n", env: "s", want: "must have the path"},
+		{name: "redirect with an empty query", yaml: oidcBase + "    redirect_url: https://example.com/oidc/callback?\n", env: "s", want: "must have the path"},
 		{name: "redirect over http", yaml: oidcBase + "    redirect_url: http://example.com/oidc/callback\n", env: "s", want: "must be an https URL"},
 		{name: "group lists without a claim", yaml: oidcBase + "    groups_claim: \"\"\n    admin_groups: [admins]\n", env: "s", want: "groups_claim: required"},
 		{name: "no claim and no lists", yaml: oidcBase + "    groups_claim: \"\"\n", env: "s"},
@@ -90,6 +107,15 @@ func TestOIDCConfig(t *testing.T) {
 				}
 			}},
 		{name: "unknown key", yaml: oidcBase + "    client_secret: inline\n", env: "s", want: "field client_secret not found"},
+	}
+	if runtime.GOOS != "windows" {
+		tests = append(tests, struct {
+			name  string
+			yaml  string
+			env   string
+			want  string
+			check func(t *testing.T, c *Config)
+		}{name: "secret file readable by others", yaml: withFile(looseFile), want: "0600"})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

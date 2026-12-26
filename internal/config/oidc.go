@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/url"
@@ -42,13 +43,20 @@ func (c *Config) validateOIDC(add func(string, ...any)) {
 		add("auth.oidc.client_secret_file: set together with %s; use one of them", EnvOIDCClientSecret)
 	case o.ClientSecretFile == "" && !o.secretInEnv:
 		add("auth.oidc.client_secret_file: required, or set %s", EnvOIDCClientSecret)
+	case o.ClientSecretFile != "":
+		// Metadata only: the secret itself is read when the server needs it.
+		if info, err := os.Stat(o.ClientSecretFile); err != nil {
+			add("auth.oidc.client_secret_file: %v", err)
+		} else if err := checkSecretFileInfo(o.ClientSecretFile, info); err != nil {
+			add("auth.oidc.client_secret_file: %v", err)
+		}
 	}
 	if o.RedirectURL != "" {
 		u, err := url.Parse(o.RedirectURL)
 		switch {
 		case err != nil || u.Scheme != "https" || u.Host == "":
 			add("auth.oidc.redirect_url: %q must be an https URL", o.RedirectURL)
-		case u.Path != OIDCCallbackPath || u.RawQuery != "" || u.Fragment != "":
+		case u.EscapedPath() != OIDCCallbackPath || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery:
 			add("auth.oidc.redirect_url: %q must have the path %s and nothing after it; a path prefix is not supported", o.RedirectURL, OIDCCallbackPath)
 		}
 	}
@@ -122,17 +130,21 @@ func (o *OIDC) ClientSecret(getenv func(string) string) (string, error) {
 // (ErrSecretFileMode); an empty file is an error too. Windows access
 // lists are not checked here.
 func ReadSecretFile(path string) (string, error) {
-	info, err := os.Stat(path)
+	// One open file for the checks and the read, so the file checked is
+	// the file read even if the directory changes in between.
+	f, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("config: secret file %s: %w", path, err)
 	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("config: secret file %s: %w", path, fs.ErrInvalid)
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return "", fmt.Errorf("config: secret file %s: %w", path, err)
 	}
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("%w: %s has mode %04o, want 0600 or stricter", ErrSecretFileMode, path, info.Mode().Perm())
+	if err := checkSecretFileInfo(path, info); err != nil {
+		return "", err
 	}
-	data, err := os.ReadFile(path)
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return "", fmt.Errorf("config: secret file %s: %w", path, err)
 	}
@@ -141,4 +153,16 @@ func ReadSecretFile(path string) (string, error) {
 		return "", fmt.Errorf("config: secret file %s is empty", path)
 	}
 	return secret, nil
+}
+
+// checkSecretFileInfo refuses anything but a regular file, and on Unix
+// a file that group or others may read.
+func checkSecretFileInfo(path string, info fs.FileInfo) error {
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("config: secret file %s: %w", path, fs.ErrInvalid)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("%w: %s has mode %04o, want 0600 or stricter", ErrSecretFileMode, path, info.Mode().Perm())
+	}
+	return nil
 }
