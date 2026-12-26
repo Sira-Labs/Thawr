@@ -80,3 +80,11 @@ func (s *Store) RelayTokens() *RelayTokens { return &RelayTokens{q: s.q()} }
 // RelayTickets returns the accessor for the tickets devices present to
 // relay nodes.
 func (s *Store) RelayTickets() *RelayTickets { return &RelayTickets{q: s.q()} }
+
+// OIDCIdentities returns the accessor for links between an external
+// identity and a local user (spec 017).
+func (s *Store) OIDCIdentities() *OIDCIdentities { return &OIDCIdentities{q: s.q()} }
+
+// OIDCGroups returns the accessor for the provider groups stored per
+// user (spec 017).
+func (s *Store) OIDCGroups() *OIDCGroups { return &OIDCGroups{q: s.q()} }
