@@ -185,6 +185,8 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	c.validateOIDC(add)
+
 	if len(v.Problems) > 0 {
 		return &v
 	}

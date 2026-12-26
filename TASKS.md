@@ -1307,9 +1307,20 @@ tree that followed. One commit each, highest severity first.
 ## Sprint 9 — OIDC provider
 
 - [ ] **017 OIDC provider** — `docs/specs/017-oidc-provider.md`
-      S9-1 done (spec, 2026-12-24). Next: S9-2 (config, migration
-      0010, `control.IdentityProvider`, the go-oidc provider, mapping
-      and group storage).
+      S9-1 done (spec, 2026-12-24). S9-2 does not fit one run and is
+      split: S9-2a done (2026-12-27: `auth.oidc` in the config with its
+      validation and `ReadSecretFile`, migration 0010 with the
+      `OIDCIdentities` and `OIDCGroups` accessors). Next: S9-2b
+      (`control.IdentityProvider`, the go-oidc provider and the fake
+      for tests, mapping a subject to a user, storing groups).
+      - S9-2a: the config never holds the client secret. It records
+        only that the environment variable is set, so validation can
+        demand exactly one source; `OIDC.ClientSecret` reads it when
+        the server needs it, and a secret file readable by group or
+        others is refused on Unix.
+      - S9-2a: `auth.oidc` is validated but changes nothing yet; the
+        example config shows it commented out and says the button
+        comes later, so nobody configures it expecting a login.
       - A user is found by `(issuer, sub)` only. A first login whose
         name already belongs to a user is refused, not linked: linking
         by name would let anyone who can choose their name at the

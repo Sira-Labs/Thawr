@@ -9,6 +9,20 @@ when one exists, and GitHub's generated notes otherwise.
 
 ## [Unreleased]
 
+### Added
+
+- OIDC login groundwork (spec 017, nothing reachable yet): the config
+  section `auth.oidc` (issuer, client id, the client secret from a
+  0600 `client_secret_file` or `THAWR_OIDC_CLIENT_SECRET`, button
+  name, redirect URL, scopes, username and groups claims, allowed and
+  admin groups, `create_users`, `ca_file`) is validated on load and
+  by `server --check` without contacting the provider; an http issuer
+  is accepted on a loopback host only, with a warning. The database
+  moves to schema version 10 with `oidc_identities` (an external
+  issuer and subject linked to a local user) and `oidc_groups`. As
+  with every schema change, a database this version has opened is
+  refused by an older binary.
+
 ## [0.2.0] - unreleased
 
 <!-- Ships once the manual checklists for specs 014–016 in
