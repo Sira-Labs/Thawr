@@ -230,9 +230,9 @@ func TestDeletePeerDeletesTickets(t *testing.T) {
 	}
 }
 
-// TestMigration0008 applies the relay tables (0008) and the relay
-// capability column (0009) to a database that stopped at schema version
-// 7 and holds a peer.
+// TestMigration0008 applies the relay tables (0008), the relay
+// capability column (0009) and the later migrations to a database that
+// stopped at schema version 7 and holds a peer.
 func TestMigration0008(t *testing.T) {
 	s, path := openTemp(t)
 	ctx := context.Background()
@@ -242,7 +242,8 @@ func TestMigration0008(t *testing.T) {
 	if err := s.Peers().Create(ctx, Peer{ID: "p1", Name: "box", Kind: KindServer, Mode: ModeAgent, OwnerID: "u1", PublicKey: "K=", IPv4: "100.64.0.2", NodeSecretHash: "h1", CreatedAt: now()}); err != nil {
 		t.Fatal(err)
 	}
-	for _, stmt := range []string{`DROP TABLE relay_tickets`, `DROP TABLE relay_tokens`, `DROP TABLE relays`, `ALTER TABLE peers DROP COLUMN relay_capable`} {
+	// A version 7 database has none of the later tables either.
+	for _, stmt := range []string{`DROP INDEX oidc_groups_name`, `DROP TABLE oidc_groups`, `DROP TABLE oidc_identities`, `DROP TABLE relay_tickets`, `DROP TABLE relay_tokens`, `DROP TABLE relays`, `ALTER TABLE peers DROP COLUMN relay_capable`} {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 			t.Fatal(err)
 		}
@@ -258,7 +259,7 @@ func TestMigration0008(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer func() { _ = s.Close() }()
-	if v, err := s.SchemaVersion(ctx); err != nil || v != 9 {
+	if v, err := s.SchemaVersion(ctx); err != nil || v != 10 {
 		t.Fatalf("schema version: %d %v", v, err)
 	}
 	// The peer from before is there and cannot use relay nodes until

@@ -42,6 +42,7 @@ func Parse(data []byte, getenv func(string) string) (*Config, error) {
 		if v := getenv(EnvLogLevel); v != "" {
 			cfg.Log.Level = v
 		}
+		cfg.Auth.OIDC.secretInEnv = getenv(EnvOIDCClientSecret) != ""
 	}
 	if cfg.AdminSocket == "" {
 		cfg.AdminSocket = filepath.Join(cfg.DataDir, "admin.sock")

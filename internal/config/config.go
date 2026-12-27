@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -31,6 +32,85 @@ type Config struct {
 	DNS              DNS     `yaml:"dns"`
 	Audit            Audit   `yaml:"audit"`
 	Metrics          Metrics `yaml:"metrics"`
+	Auth             Auth    `yaml:"auth"`
+}
+
+// Auth configures how people log in to the admin UI besides local
+// passwords, which always work (ADR 0006).
+type Auth struct {
+	OIDC OIDC `yaml:"oidc"`
+}
+
+// EnvOIDCClientSecret holds the OIDC client secret when
+// auth.oidc.client_secret_file is not used.
+const EnvOIDCClientSecret = "THAWR_OIDC_CLIENT_SECRET" //nolint:gosec // the name of an environment variable, not a credential
+
+// OIDCCallbackPath is the only path a redirect URL may have: the state
+// cookie is scoped to /oidc/, so any other path would lose it.
+const OIDCCallbackPath = "/oidc/callback"
+
+// OIDC configures admin UI login through an OpenID Connect provider
+// (spec 017). An empty Issuer turns it off.
+type OIDC struct {
+	// Issuer is the provider's issuer URL; https, or http on a loopback
+	// host for tests.
+	Issuer   string `yaml:"issuer"`
+	ClientID string `yaml:"client_id"`
+	// ClientSecretFile holds the client secret (mode 0600). The
+	// environment variable THAWR_OIDC_CLIENT_SECRET is the alternative;
+	// exactly one of them is required.
+	ClientSecretFile string `yaml:"client_secret_file"`
+	// Name labels the login button: "Sign in with <Name>".
+	Name string `yaml:"name"`
+	// RedirectURL is what the provider sends the browser back to; empty
+	// means https://<public_addr>/oidc/callback. Only scheme, host and
+	// port may differ from that.
+	RedirectURL string `yaml:"redirect_url"`
+	// Scopes are requested in addition to openid, which is always sent.
+	Scopes []string `yaml:"scopes"`
+	// UsernameClaim names the claim a new user's name comes from.
+	UsernameClaim string `yaml:"username_claim"`
+	// GroupsClaim names the claim with the user's groups; empty turns
+	// group sync off.
+	GroupsClaim string `yaml:"groups_claim"`
+	// AllowedGroups, when set, admits only members of one of them.
+	AllowedGroups []string `yaml:"allowed_groups"`
+	// AdminGroups, when set, makes their members admins and everyone
+	// else a member at each login.
+	AdminGroups []string `yaml:"admin_groups"`
+	// CreateUsers creates a member on the first login of an unknown
+	// subject; false admits only subjects an admin linked.
+	CreateUsers bool `yaml:"create_users"`
+	// CAFile adds roots for a provider with a private CA.
+	CAFile string `yaml:"ca_file"`
+
+	// secretInEnv records that Parse found EnvOIDCClientSecret set, so
+	// Validate can insist on exactly one secret source. The value itself
+	// is never kept in the Config.
+	secretInEnv bool
+}
+
+// Enabled reports whether OIDC login is configured.
+func (o *OIDC) Enabled() bool { return o.Issuer != "" }
+
+// AllScopes is Scopes with openid first, once.
+func (o *OIDC) AllScopes() []string {
+	out := []string{"openid"}
+	for _, s := range o.Scopes {
+		if s != "openid" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// OIDCRedirectURL is auth.oidc.redirect_url, or the callback on
+// public_addr when it is empty.
+func (c *Config) OIDCRedirectURL() string {
+	if c.Auth.OIDC.RedirectURL != "" {
+		return c.Auth.OIDC.RedirectURL
+	}
+	return "https://" + c.PublicAddr + OIDCCallbackPath
 }
 
 // Metrics configures the Prometheus endpoint (spec 014). /metrics is
@@ -183,6 +263,13 @@ func Default() *Config {
 		PolicyFile:  "/etc/thawr/policy.yaml",
 		AdminSocket: filepath.Join(DefaultDataDir, "admin.sock"),
 		Log:         Log{Level: "info", Format: "text"},
+		Auth: Auth{OIDC: OIDC{
+			Name:          "SSO",
+			Scopes:        []string{"openid", "profile", "email"},
+			UsernameClaim: "preferred_username",
+			GroupsClaim:   "groups",
+			CreateUsers:   true,
+		}},
 	}
 }
 
@@ -215,6 +302,11 @@ func (c *Config) Warnings() []string {
 	if _, port, err := net.SplitHostPort(c.Listen.HTTPS); c.TLS.Mode == TLSModeACME && err == nil && port != "443" {
 		w = append(w, fmt.Sprintf("tls.mode acme: the CA validates %s on port 443, but listen.https is %s; "+
 			"forward port 443 to it or the certificate is never issued", c.ACMEDomain(), c.Listen.HTTPS))
+	}
+	if c.Auth.OIDC.Enabled() {
+		if u, err := url.Parse(c.Auth.OIDC.Issuer); err == nil && u.Scheme == "http" {
+			w = append(w, fmt.Sprintf("auth.oidc.issuer: %s is plain http, accepted for tests on a loopback host only", c.Auth.OIDC.Issuer))
+		}
 	}
 	return w
 }

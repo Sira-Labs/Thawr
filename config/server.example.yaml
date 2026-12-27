@@ -45,3 +45,21 @@ audit:
 metrics:
   listen: ""                     # host:port of a plain-HTTP /metrics listener, e.g. 127.0.0.1:9469; empty is off.
                                  # /metrics is always on the admin socket. No authentication: keep it on loopback.
+
+# Admin UI login through an OpenID Connect provider (spec 017). Optional:
+# local users always work and the server never needs the provider to run.
+# Validated now; the login button arrives with a later change.
+# auth:
+#   oidc:
+#     issuer: https://sso.example.com/realms/acme
+#     client_id: thawr
+#     client_secret_file: /etc/thawr/oidc-secret   # 0600, or set THAWR_OIDC_CLIENT_SECRET instead
+#     name: Keycloak                 # "Sign in with Keycloak"
+#     redirect_url: ""               # default https://<public_addr>/oidc/callback; only scheme, host, port may change
+#     scopes: [openid, profile, email]
+#     username_claim: preferred_username
+#     groups_claim: groups           # "" turns group sync off
+#     allowed_groups: []             # non-empty: only members may log in
+#     admin_groups: []               # members become admins at login
+#     create_users: true             # false: only subjects an admin linked
+#     ca_file: ""                    # extra roots for a provider with a private CA
