@@ -132,7 +132,7 @@ func (o *OIDC) ClientSecret(getenv func(string) string) (string, error) {
 func ReadSecretFile(path string) (string, error) {
 	// One open file for the checks and the read, so the file checked is
 	// the file read even if the directory changes in between.
-	f, err := os.Open(path)
+	f, err := openSecretFile(path)
 	if err != nil {
 		return "", fmt.Errorf("config: secret file %s: %w", path, err)
 	}
