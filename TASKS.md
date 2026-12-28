@@ -1328,7 +1328,9 @@ tree that followed. One commit each, highest severity first.
         with a server error: no unaudited change, and the groups are
         cleared at the next attempt once the store works again. A
         groups claim that fails validation refuses the login and
-        clears a known identity's groups the same way.
+        clears a known identity's groups the same way, and so does a
+        login of a disabled user, so enabling it later restores no
+        stale `oidc:` access.
       - S9-2b: a 5xx from the token endpoint is "provider unreachable",
         not a refused code; the HTTP client gets the provider timeout
         because go-oidc fetches the key set without cancellation.

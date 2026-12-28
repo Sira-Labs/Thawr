@@ -227,17 +227,24 @@ func TestOIDCRolesUntouchedWithoutAdminGroups(t *testing.T) {
 }
 
 func TestOIDCDisabledUserRefused(t *testing.T) {
-	env := newOIDCEnv(t, OIDCRules{CreateUsers: true})
+	env := newOIDCEnv(t, OIDCRules{CreateUsers: true, GroupsClaim: true})
 	ctx := context.Background()
-	u, err := env.logins.Login(ctx, ident("sub-1", "alice"))
+	u, err := env.logins.Login(ctx, ident("sub-1", "alice", "staff"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := env.st.Users().SetDisabled(ctx, u.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	_, err = env.logins.Login(ctx, ident("sub-1", "alice"))
-	wantRefused(t, err, "disabled")
+	// Valid or not, the claim of a disabled user is not kept, and the
+	// stored groups go so a later enable does not bring them back.
+	for _, groups := range [][]string{{"staff"}, {"has space"}} {
+		_, err = env.logins.Login(ctx, ident("sub-1", "alice", groups...))
+		wantRefused(t, err, "")
+		if g := env.groupsOf(t, u.ID); len(g) != 0 {
+			t.Errorf("groups of a disabled user after %v: %v", groups, g)
+		}
+	}
 }
 
 func TestOIDCGroupClaimLimits(t *testing.T) {

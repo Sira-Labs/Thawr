@@ -189,7 +189,15 @@ func (l *OIDCLogins) login(ctx context.Context, tx *store.Store, id ExternalIden
 		return store.User{}, "", false, false, fmt.Errorf("control: oidc user %s: %w", link.UserID, err)
 	}
 	if user.Disabled {
-		return store.User{}, "this user is disabled", false, false, nil
+		// Stored groups would come back with a later enable; the next
+		// accepted login stores them afresh.
+		changed := false
+		if l.rules.GroupsClaim {
+			if changed, err = tx.OIDCGroups().Replace(ctx, user.ID, nil); err != nil {
+				return store.User{}, "", false, false, err
+			}
+		}
+		return store.User{}, "this user is disabled", changed, false, nil
 	}
 	stored := groups
 	if !allowed {
