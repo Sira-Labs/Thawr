@@ -22,6 +22,17 @@ when one exists, and GitHub's generated notes otherwise.
   issuer and subject linked to a local user) and `oidc_groups`. As
   with every schema change, a database this version has opened is
   refused by an older binary.
+- OIDC login core (spec 017, not wired to the server yet): an
+  `IdentityProvider` behind which the go-oidc provider runs the
+  authorization code flow with PKCE, fetches discovery only when a
+  login starts and verifies the ID token (signature with RS256,
+  ES256 or EdDSA, issuer, audience, `azp`, nonce, expiry, issue
+  time). A subject is mapped to a user by `(issuer, sub)` only; a
+  first login creates a user without a password when
+  `create_users` allows it and its groups pass `allowed_groups`,
+  and is refused when a local user already has the name.
+  `admin_groups` sets the role at each login but never demotes the
+  last enabled admin. Provider groups are stored at each login.
 
 ## [0.2.0] - unreleased
 

@@ -1310,9 +1310,30 @@ tree that followed. One commit each, highest severity first.
       S9-1 done (spec, 2026-12-24). S9-2 does not fit one run and is
       split: S9-2a done (2026-12-27: `auth.oidc` in the config with its
       validation and `ReadSecretFile`, migration 0010 with the
-      `OIDCIdentities` and `OIDCGroups` accessors). Next: S9-2b
-      (`control.IdentityProvider`, the go-oidc provider and the fake
-      for tests, mapping a subject to a user, storing groups).
+      `OIDCIdentities` and `OIDCGroups` accessors). S9-2b done
+      (2026-12-29: `control.IdentityProvider`, `control.OIDCLogins`
+      mapping a subject to a user and storing groups, the go-oidc
+      provider in `internal/control/oidc` tested against a fake).
+      Next: S9-3 (login routes, `admin user` commands).
+      - S9-2b: a user created by OIDC gets the password hash
+        `!no-password`, which no argon2id hash can equal;
+        `Authenticate` refuses it after the dummy hash check, so
+        timing does not tell such users apart.
+      - S9-2b: a refused login of a known identity still commits
+        its cleared groups and its role in the same transaction as
+        the `login.failed` audit entry, so a refusal never leaves
+        old access behind.
+      - S9-2b: only RS256, ES256 and EdDSA ID tokens are accepted;
+        `none` and HMAC (keyed with the client secret) are refused
+        whatever discovery advertises. An `iat` more than five
+        minutes ahead is refused; `azp`, when present, must be our
+        client id.
+      - S9-2b: without a username claim the local part of the
+        e-mail is used only when `email_verified` is true; an
+        unverified address could name someone else.
+      - S9-2b: discovery is cached for an hour and a failed fetch
+        is not cached, so a provider that was down is retried at
+        the next login.
       - S9-2a: the config never holds the client secret. It records
         only that the environment variable is set, so validation can
         demand exactly one source; `OIDC.ClientSecret` reads it when
