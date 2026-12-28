@@ -160,6 +160,30 @@ func TestOIDCRefusedLoginClearsGroups(t *testing.T) {
 	}
 }
 
+func TestOIDCInvalidGroupsClearKnownIdentity(t *testing.T) {
+	env := newOIDCEnv(t, OIDCRules{CreateUsers: true, GroupsClaim: true})
+	ctx := context.Background()
+	u, err := env.logins.Login(ctx, ident("sub-1", "alice", "staff", "eng"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := env.changes
+	// A verified token whose groups claim is unusable refuses the login
+	// even without allowed_groups, and the old groups do not survive it.
+	_, err = env.logins.Login(ctx, ident("sub-1", "alice", "staff", "has space"))
+	wantRefused(t, err, "unusable")
+	if g := env.groupsOf(t, u.ID); len(g) != 0 {
+		t.Errorf("groups after a rejected claim: %v", g)
+	}
+	if env.changes != changes+1 {
+		t.Errorf("the clearing was not reported: %d -> %d", changes, env.changes)
+	}
+	got, err := env.st.Audit().List(ctx, store.AuditQuery{Action: AuditLoginFailed})
+	if err != nil || len(got) != 1 || !strings.Contains(got[0].Details["reason"], "unusable") {
+		t.Errorf("refusal audit: %+v %v", got, err)
+	}
+}
+
 func TestOIDCAdminGroupsKeepLastAdmin(t *testing.T) {
 	env := newOIDCEnv(t, OIDCRules{CreateUsers: true, GroupsClaim: true, AdminGroups: []string{"admins"}})
 	ctx := context.Background()

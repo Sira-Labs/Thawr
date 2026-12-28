@@ -112,7 +112,9 @@ func (l *OIDCLogins) OnGroupsChanged(fn func()) *OIDCLogins {
 // ErrIdentityRefused with a message for the person; any other error is
 // the server's. A refused known identity still gets its stored groups
 // cleared and its role applied, so leaving an allowed group takes the
-// oidc: access away at the next attempt.
+// oidc: access away at the next attempt. Those changes commit in one
+// transaction with the login.failed audit entry: if that entry cannot
+// be written, nothing changes and the error is returned.
 func (l *OIDCLogins) Login(ctx context.Context, id ExternalIdentity) (store.User, error) {
 	if id.Subject == "" {
 		return store.User{}, l.refuse(ctx, id, "the provider sent no subject")
@@ -120,9 +122,12 @@ func (l *OIDCLogins) Login(ctx context.Context, id ExternalIdentity) (store.User
 	if id.Issuer != l.rules.Issuer {
 		return store.User{}, l.refuse(ctx, id, "the token comes from another issuer")
 	}
+	// A claim that fails validation is not stored and counts as no
+	// groups, but refuses the login even where no group is required.
 	groups, err := l.groups(id)
+	invalid := ""
 	if err != nil {
-		return store.User{}, l.refuse(ctx, id, err.Error())
+		groups, invalid = nil, err.Error()
 	}
 
 	var (
@@ -132,8 +137,11 @@ func (l *OIDCLogins) Login(ctx context.Context, id ExternalIdentity) (store.User
 		created bool
 	)
 	err = l.store.InTx(ctx, func(tx *store.Store) error {
-		user, refusal, changed, created, err = l.login(ctx, tx, id, groups)
-		return err
+		user, refusal, changed, created, err = l.login(ctx, tx, id, groups, invalid)
+		if err != nil || refusal == "" {
+			return err
+		}
+		return l.recordRefusal(ctx, tx, id, refusal)
 	})
 	if err != nil {
 		return store.User{}, err
@@ -142,7 +150,8 @@ func (l *OIDCLogins) Login(ctx context.Context, id ExternalIdentity) (store.User
 		l.onGroupsChanged()
 	}
 	if refusal != "" {
-		return store.User{}, l.refuse(ctx, id, refusal)
+		l.log.Warn("oidc login refused", "issuer", id.Issuer, "subject", id.Subject, "reason", refusal)
+		return store.User{}, fmt.Errorf("%w: %s", ErrIdentityRefused, refusal)
 	}
 	l.log.Info("oidc login", "user", user.Name, "issuer", id.Issuer, "created", created)
 	return user, nil
@@ -151,13 +160,20 @@ func (l *OIDCLogins) Login(ctx context.Context, id ExternalIdentity) (store.User
 // login does the work of Login in tx. It returns the refusal reason
 // instead of an error when the identity may not log in, so a refused
 // known identity's group and role changes still commit.
-func (l *OIDCLogins) login(ctx context.Context, tx *store.Store, id ExternalIdentity, groups []string) (store.User, string, bool, bool, error) {
-	allowed := l.allowed(groups)
+// A non-empty invalid is the reason the claimed groups were rejected:
+// the login is refused with it after the known identity's groups are
+// cleared.
+func (l *OIDCLogins) login(ctx context.Context, tx *store.Store, id ExternalIdentity, groups []string, invalid string) (store.User, string, bool, bool, error) {
+	allowed := invalid == "" && l.allowed(groups)
+	notAllowed := "you are not in a group allowed to log in"
+	if invalid != "" {
+		notAllowed = invalid
+	}
 	link, err := tx.OIDCIdentities().Get(ctx, id.Issuer, id.Subject)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		if !allowed {
-			return store.User{}, "you are not in a group allowed to log in", false, false, nil
+			return store.User{}, notAllowed, false, false, nil
 		}
 		if !l.rules.CreateUsers {
 			return store.User{}, "this identity is not linked to a user; ask an admin to link it", false, false, nil
@@ -191,7 +207,7 @@ func (l *OIDCLogins) login(ctx context.Context, tx *store.Store, id ExternalIden
 	}
 	changed = changed || roleChanged
 	if !allowed {
-		return store.User{}, "you are not in a group allowed to log in", changed, false, nil
+		return store.User{}, notAllowed, changed, false, nil
 	}
 	if err := tx.OIDCIdentities().TouchLogin(ctx, id.Issuer, id.Subject, l.now()); err != nil {
 		return store.User{}, "", false, false, err
@@ -307,14 +323,21 @@ func (l *OIDCLogins) isAdmin(groups []string) bool {
 	return len(l.rules.AdminGroups) > 0 && intersects(groups, l.rules.AdminGroups)
 }
 
-// refuse logs and audits a refusal and returns it as ErrIdentityRefused.
+// refuse logs and audits a refusal that changed nothing and returns it
+// as ErrIdentityRefused. A failed audit write is logged: there is no
+// change to undo, and the refusal stands.
 func (l *OIDCLogins) refuse(ctx context.Context, id ExternalIdentity, reason string) error {
 	l.log.Warn("oidc login refused", "issuer", id.Issuer, "subject", id.Subject, "reason", reason)
-	if err := l.audit.Record(ctx, l.store, anonymousPrincipal("oidc:"+id.Subject), AuditLoginFailed, id.Subject,
-		map[string]string{"method": "oidc", "issuer": id.Issuer, "reason": reason}); err != nil {
+	if err := l.recordRefusal(ctx, l.store, id, reason); err != nil {
 		l.log.Error("audit oidc refusal", "err", err)
 	}
 	return fmt.Errorf("%w: %s", ErrIdentityRefused, reason)
+}
+
+// recordRefusal writes the login.failed audit entry through st.
+func (l *OIDCLogins) recordRefusal(ctx context.Context, st *store.Store, id ExternalIdentity, reason string) error {
+	return l.audit.Record(ctx, st, anonymousPrincipal("oidc:"+id.Subject), AuditLoginFailed, id.Subject,
+		map[string]string{"method": "oidc", "issuer": id.Issuer, "reason": reason})
 }
 
 // NormalizeOIDCUsername applies the documented rule of spec 017: lower

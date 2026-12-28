@@ -1323,6 +1323,15 @@ tree that followed. One commit each, highest severity first.
         its cleared groups and its role in the same transaction as
         the `login.failed` audit entry, so a refusal never leaves
         old access behind.
+      - S9-2b: if the `login.failed` entry of such a refusal cannot be
+        written, the whole transaction rolls back and the login fails
+        with a server error: no unaudited change, and the groups are
+        cleared at the next attempt once the store works again. A
+        groups claim that fails validation refuses the login and
+        clears a known identity's groups the same way.
+      - S9-2b: a 5xx from the token endpoint is "provider unreachable",
+        not a refused code; the HTTP client gets the provider timeout
+        because go-oidc fetches the key set without cancellation.
       - S9-2b: only RS256, ES256 and EdDSA ID tokens are accepted;
         `none` and HMAC (keyed with the client secret) are refused
         whatever discovery advertises. An `iat` more than five
