@@ -239,6 +239,9 @@ func TestOIDCDisabledUserRefused(t *testing.T) {
 	// Valid or not, the claim of a disabled user is not kept, and the
 	// stored groups go so a later enable does not bring them back.
 	for _, groups := range [][]string{{"staff"}, {"has space"}} {
+		if _, err := env.st.OIDCGroups().Replace(ctx, u.ID, []string{"staff"}); err != nil {
+			t.Fatal(err)
+		}
 		_, err = env.logins.Login(ctx, ident("sub-1", "alice", groups...))
 		wantRefused(t, err, "")
 		if g := env.groupsOf(t, u.ID); len(g) != 0 {
