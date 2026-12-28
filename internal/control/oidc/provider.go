@@ -88,9 +88,6 @@ func New(opts Options) (*Provider, error) {
 	case opts.RedirectURL == "":
 		return nil, errors.New("oidc: redirect url required")
 	}
-	if opts.HTTPClient == nil {
-		opts.HTTPClient = http.DefaultClient
-	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -100,6 +97,17 @@ func New(opts Options) (*Provider, error) {
 	if opts.Timeout <= 0 {
 		opts.Timeout = DefaultTimeout
 	}
+	// go-oidc fetches the key set on a context without cancellation, so
+	// only a client timeout bounds that request. The caller's client is
+	// copied, keeping its transport (and private CA roots) unchanged.
+	client := http.Client{}
+	if opts.HTTPClient != nil {
+		client = *opts.HTTPClient
+	}
+	if client.Timeout <= 0 {
+		client.Timeout = opts.Timeout
+	}
+	opts.HTTPClient = &client
 	return &Provider{opts: opts}, nil
 }
 
@@ -138,7 +146,8 @@ func (p *Provider) Exchange(ctx context.Context, code, verifier, nonce string) (
 	tok, err := p.oauth2(disc).Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
 		var re *oauth2.RetrieveError
-		if errors.As(err, &re) {
+		// A 5xx is an outage at the provider, not a verdict on the code.
+		if errors.As(err, &re) && (re.Response == nil || re.Response.StatusCode < http.StatusInternalServerError) {
 			return control.ExternalIdentity{}, fmt.Errorf("%w: the token endpoint refused the code (%s)", ErrBadToken, re.ErrorCode)
 		}
 		return control.ExternalIdentity{}, fmt.Errorf("%w: token request: %w", ErrUnreachable, err)

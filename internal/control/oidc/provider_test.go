@@ -77,6 +77,12 @@ func (f *fakeProvider) token(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"invalid_request"}`, http.StatusBadRequest)
 		return
 	}
+	if r.Form.Get("code") == "outage" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"temporarily_unavailable"}`))
+		return
+	}
 	if id, secret, ok := r.BasicAuth(); !ok || id != testClientID || secret != "test-secret" {
 		if r.Form.Get("client_id") != testClientID || r.Form.Get("client_secret") != "test-secret" {
 			w.Header().Set("Content-Type", "application/json")
@@ -228,6 +234,9 @@ func TestExchange(t *testing.T) {
 	if _, err := p.Exchange(ctx, "c1", "verifier-1", "n1"); !errors.Is(err, ErrBadToken) {
 		t.Errorf("reused code: %v", err)
 	}
+	if _, err := p.Exchange(ctx, "outage", "verifier-1", "n1"); !errors.Is(err, ErrUnreachable) {
+		t.Errorf("token endpoint outage: %v", err)
+	}
 	f.issue("c2", "verifier-2", nil)
 	if _, err := p.Exchange(ctx, "c2", "another-verifier", "n1"); !errors.Is(err, ErrBadToken) {
 		t.Errorf("wrong verifier: %v", err)
@@ -315,6 +324,25 @@ func TestClaims(t *testing.T) {
 				t.Errorf("username %q groups %v", id.Username, id.Groups)
 			}
 		})
+	}
+}
+
+func TestClientTimeout(t *testing.T) {
+	base := Options{Issuer: "https://sso.example.com", ClientID: "c", ClientSecret: "s", RedirectURL: testRedirect, Timeout: 3 * time.Second}
+	p, err := New(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.opts.HTTPClient.Timeout != 3*time.Second {
+		t.Errorf("default client timeout %v", p.opts.HTTPClient.Timeout)
+	}
+	mine := &http.Client{Transport: http.DefaultTransport}
+	base.HTTPClient = mine
+	if p, err = New(base); err != nil {
+		t.Fatal(err)
+	}
+	if mine.Timeout != 0 || p.opts.HTTPClient == mine || p.opts.HTTPClient.Timeout != 3*time.Second || p.opts.HTTPClient.Transport != mine.Transport {
+		t.Errorf("caller's client changed or not copied: %+v", p.opts.HTTPClient)
 	}
 }
 
