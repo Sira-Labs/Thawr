@@ -100,7 +100,7 @@ func New(opts Options) (*Provider, error) {
 	// go-oidc fetches the key set on a context without cancellation, so
 	// only a client timeout bounds that request. The caller's client is
 	// copied, keeping its transport (and private CA roots) unchanged.
-	client := http.Client{}
+	client := *http.DefaultClient
 	if opts.HTTPClient != nil {
 		client = *opts.HTTPClient
 	}
