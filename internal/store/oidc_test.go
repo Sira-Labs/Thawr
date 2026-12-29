@@ -200,3 +200,34 @@ func TestMigration0010(t *testing.T) {
 		t.Errorf("groups on the migrated schema: %v", err)
 	}
 }
+
+func TestUsersRoleAndAdminCount(t *testing.T) {
+	s, ctx := oidcFixture(t)
+	if n, err := s.Users().CountEnabledAdmins(ctx); err != nil || n != 0 {
+		t.Fatalf("no admins yet: %d %v", n, err)
+	}
+	if err := s.Users().SetRole(ctx, "u1", RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := s.Users().GetByID(ctx, "u1"); u.Role != RoleAdmin {
+		t.Errorf("role: %q", u.Role)
+	}
+	if n, _ := s.Users().CountEnabledAdmins(ctx); n != 1 {
+		t.Errorf("admins: %d", n)
+	}
+	if err := s.Users().SetDisabled(ctx, "u1", true); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := s.Users().GetByID(ctx, "u1"); !u.Disabled {
+		t.Error("not disabled")
+	}
+	if n, _ := s.Users().CountEnabledAdmins(ctx); n != 0 {
+		t.Errorf("a disabled admin counted: %d", n)
+	}
+	if err := s.Users().SetRole(ctx, "nobody", RoleMember); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown user: %v", err)
+	}
+	if err := s.Users().SetDisabled(ctx, "nobody", true); !errors.Is(err, ErrNotFound) {
+		t.Errorf("disable unknown user: %v", err)
+	}
+}

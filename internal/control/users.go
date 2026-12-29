@@ -33,6 +33,12 @@ const (
 	loginMaxDelay  = 15 * time.Minute
 )
 
+// NoPasswordHash is stored as the password hash of a user created by
+// an OIDC login (spec 017). It is not a PHC string, so no password
+// matches it, and Authenticate refuses such a user at the cost of a
+// real check.
+const NoPasswordHash = "!no-password"
+
 // Users creates and authenticates local accounts.
 type Users struct {
 	store *store.Store
@@ -113,12 +119,14 @@ func (u *Users) Authenticate(ctx context.Context, name, password string) (store.
 	}
 	user, err := u.store.Users().GetByName(ctx, name)
 	hash := u.dummyHash
-	found := err == nil && !user.Disabled
+	found := err == nil && !user.Disabled && user.PasswordHash != NoPasswordHash
 	if found {
 		hash = user.PasswordHash
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return store.User{}, err
 	}
+	// A user without a password (created by an OIDC login) costs the same
+	// as a wrong password: the dummy hash is checked and the login fails.
 	ok, err := verifyPassword(hash, password)
 	if err != nil {
 		return store.User{}, err

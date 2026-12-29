@@ -734,6 +734,8 @@ long as endpoints have not changed.
 | `github.com/skip2/go-qrcode` | QR export | MIT |
 | `github.com/spf13/cobra` | CLI subcommands | Apache-2.0 |
 | `golang.org/x/term` | Password prompt without echo | BSD-3-Clause |
+| `github.com/coreos/go-oidc/v3` (pulls `github.com/go-jose/go-jose/v4`) | OpenID Connect discovery and ID token verification for the optional OIDC login (spec 017, `internal/control/oidc`); its `oidctest` package is the fake provider in tests | Apache-2.0 (go-jose: Apache-2.0) |
+| `golang.org/x/oauth2` | Authorization code flow with PKCE for the OIDC login | BSD-3-Clause |
 | `github.com/bufbuild/buf` (build time only, via `go run`) | Protobuf compilation in `make proto` | Apache-2.0 |
 | `github.com/santhosh-tekuri/jsonschema/v6` (tests only; pulls `github.com/dlclark/regexp2`) | Validates `client status --json` against `docs/status.schema.json` | Apache-2.0 (regexp2: MIT) |
 | `github.com/makiuchi-d/gozxing` (tests only; pulls `golang.org/x/xerrors`) | Decodes the mobile QR back to the config in `TestQRRoundTrip` | Apache-2.0 (xerrors: BSD-3-Clause) |

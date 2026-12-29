@@ -113,6 +113,41 @@ func (s *Users) Count(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+// CountEnabledAdmins returns the number of enabled users with role admin.
+func (s *Users) CountEnabledAdmins(ctx context.Context) (int, error) {
+	var n int
+	if err := s.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = ? AND disabled = 0`, RoleAdmin).Scan(&n); err != nil {
+		return 0, fmt.Errorf("store: count admins: %w", err)
+	}
+	return n, nil
+}
+
+// SetDisabled disables or enables a user. ErrNotFound when the user
+// does not exist.
+func (s *Users) SetDisabled(ctx context.Context, id string, disabled bool) error {
+	res, err := s.q.ExecContext(ctx, `UPDATE users SET disabled = ? WHERE id = ?`, boolInt(disabled), id)
+	if err != nil {
+		return fmt.Errorf("store: set disabled of user %s: %w", id, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetRole changes a user's role. ErrNotFound when the user does not
+// exist.
+func (s *Users) SetRole(ctx context.Context, id, role string) error {
+	res, err := s.q.ExecContext(ctx, `UPDATE users SET role = ? WHERE id = ?`, role, id)
+	if err != nil {
+		return fmt.Errorf("store: set role of user %s: %w", id, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func boolInt(b bool) int {
 	if b {
 		return 1
