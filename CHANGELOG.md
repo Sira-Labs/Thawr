@@ -33,6 +33,17 @@ when one exists, and GitHub's generated notes otherwise.
   and is refused when a local user already has the name.
   `admin_groups` sets the role at each login but never demotes the
   last enabled admin. Provider groups are stored at each login.
+- OIDC login button (spec 017): with `auth.oidc` set, the login page
+  shows "Sign in with <name>" above the password form.
+  `GET /oidc/login` starts a login, limited to 10 starts a minute and
+  10 pending attempts per client address, and `GET /oidc/callback`
+  checks the one-use state against the browser's cookie, verifies the
+  ID token and opens a session exactly as a password login does. The
+  server still starts without contacting the provider; when it cannot
+  be reached only the button fails, with a page saying so.
+  `GET /api/v1/auth/methods` lists the login methods, the metric
+  `thawr_oidc_logins_total{result}` counts OIDC logins, and the
+  `login.ok` and `login.failed` audit rows name the method.
 
 ## [0.2.0] - unreleased
 
