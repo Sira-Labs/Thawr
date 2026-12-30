@@ -57,6 +57,9 @@ type RESTDeps struct {
 	// Metrics serves GET /metrics on the admin socket only (spec 014);
 	// the optional TCP metrics listener is separate.
 	Metrics http.Handler
+	// OIDC enables the login button's routes under /oidc/ on the HTTPS
+	// listener (spec 017); nil, they answer 404.
+	OIDC OIDCService
 }
 
 type rest struct {
@@ -96,6 +99,11 @@ func NewREST(deps RESTDeps) (http.Handler, error) {
 	})
 	if deps.Users != nil && deps.Tokens != nil && deps.Peers != nil {
 		mux.HandleFunc("POST /api/v1/login", h.handleLogin)
+		mux.HandleFunc("GET /api/v1/auth/methods", h.handleAuthMethods)
+		if h.oidcOn() {
+			mux.HandleFunc("GET /oidc/login", h.handleOIDCLogin)
+			mux.HandleFunc("GET /oidc/callback", h.handleOIDCCallback)
+		}
 		mux.HandleFunc("POST /api/v1/logout", h.handleLogout)
 		mux.HandleFunc("GET /api/v1/me", h.requireAuth(h.handleMe))
 		mux.HandleFunc("GET /api/v1/users", h.requireAdmin(h.handleListUsers))
@@ -138,6 +146,7 @@ func NewREST(deps RESTDeps) (http.Handler, error) {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown endpoint")
 	})
+	mux.HandleFunc("/oidc/", http.NotFound)
 	mux.HandleFunc("/relay", h.handleRelay)
 	mux.Handle("/", http.FileServerFS(deps.UI))
 	return mux, nil
