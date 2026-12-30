@@ -135,14 +135,14 @@ func (u *Users) Authenticate(ctx context.Context, name, password string) (store.
 		u.failures.Add(1)
 		u.limit.fail(name)
 		u.log.Warn("login failed", "user", name)
-		if err := u.audit.Record(ctx, u.store, anonymousPrincipal(name), AuditLoginFailed, name, nil); err != nil {
+		if err := u.audit.Record(ctx, u.store, anonymousPrincipal(name), AuditLoginFailed, name, map[string]string{"method": "password"}); err != nil {
 			u.log.Error("audit login failure", "err", err)
 		}
 		return store.User{}, ErrForbidden
 	}
 	u.limit.reset(name)
 	u.log.Info("login ok", "user", name)
-	if err := u.audit.Record(ctx, u.store, Principal{UserID: user.ID, Name: user.Name, Role: user.Role}, AuditLoginOK, name, nil); err != nil {
+	if err := u.audit.Record(ctx, u.store, Principal{UserID: user.ID, Name: user.Name, Role: user.Role}, AuditLoginOK, name, map[string]string{"method": "password"}); err != nil {
 		return store.User{}, err
 	}
 	return user, nil

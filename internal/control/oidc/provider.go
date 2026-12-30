@@ -37,10 +37,10 @@ var signingAlgs = []string{gooidc.RS256, gooidc.ES256, gooidc.EdDSA}
 
 // ErrUnreachable wraps a failure to reach the provider, so the caller
 // can show "provider unreachable" rather than a refusal.
-var ErrUnreachable = errors.New("oidc: provider unreachable")
+var ErrUnreachable = control.ErrProviderUnreachable
 
 // ErrBadToken wraps an ID token or callback that failed a check.
-var ErrBadToken = errors.New("oidc: token refused")
+var ErrBadToken = control.ErrProviderToken
 
 // Options configures a Provider. Issuer, ClientID, ClientSecret and
 // RedirectURL are required.
