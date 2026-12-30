@@ -17,4 +17,10 @@ var (
 	ErrVersion = errors.New("client version too old")
 	// ErrNotFound wraps store misses so callers need not import store.
 	ErrNotFound = errors.New("not found")
+	// ErrProviderUnreachable marks an identity provider that could not
+	// be reached (spec 017): its discovery or token endpoint.
+	ErrProviderUnreachable = errors.New("identity provider unreachable")
+	// ErrProviderToken marks an answer of the identity provider that
+	// failed a check: a refused code or an ID token that did not verify.
+	ErrProviderToken = errors.New("identity provider token refused")
 )

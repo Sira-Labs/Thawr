@@ -48,7 +48,8 @@ metrics:
 
 # Admin UI login through an OpenID Connect provider (spec 017). Optional:
 # local users always work and the server never needs the provider to run.
-# Validated now; the login button arrives with a later change.
+# The login page then shows "Sign in with <name>" above the password form.
+# oidc:<group> members in the policy and `admin user link` come later.
 # auth:
 #   oidc:
 #     issuer: https://sso.example.com/realms/acme

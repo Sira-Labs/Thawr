@@ -24,6 +24,9 @@ import (
 )
 
 const (
+	// outageCanary is the token endpoint's body during an outage; it
+	// must not reach an error, so it cannot reach a log.
+	outageCanary = "upstream-canary-7f3a"
 	testClientID = "thawr"
 	testKeyID    = "k1"
 	testRedirect = "https://vpn.example.com/oidc/callback"
@@ -78,9 +81,11 @@ func (f *fakeProvider) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Form.Get("code") == "outage" {
-		w.Header().Set("Content-Type", "application/json")
+		// A body without an OAuth error code: oauth2 puts it into the
+		// RetrieveError's message.
+		w.Header().Set("Content-Type", "text/plain")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"error":"temporarily_unavailable"}`))
+		_, _ = w.Write([]byte(outageCanary))
 		return
 	}
 	if id, secret, ok := r.BasicAuth(); !ok || id != testClientID || secret != "test-secret" {
@@ -234,7 +239,7 @@ func TestExchange(t *testing.T) {
 	if _, err := p.Exchange(ctx, "c1", "verifier-1", "n1"); !errors.Is(err, ErrBadToken) {
 		t.Errorf("reused code: %v", err)
 	}
-	if _, err := p.Exchange(ctx, "outage", "verifier-1", "n1"); !errors.Is(err, ErrUnreachable) {
+	if _, err := p.Exchange(ctx, "outage", "verifier-1", "n1"); !errors.Is(err, ErrUnreachable) || strings.Contains(err.Error(), outageCanary) {
 		t.Errorf("token endpoint outage: %v", err)
 	}
 	f.issue("c2", "verifier-2", nil)

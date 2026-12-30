@@ -71,7 +71,7 @@ func (s *Server) collectMetrics(ctx context.Context) ([]metrics.Family, error) {
 	stun := func(result string, n uint64) metrics.Sample {
 		return metrics.Sample{Labels: []metrics.Label{{Name: "result", Value: result}}, Value: float64(n)}
 	}
-	return []metrics.Family{
+	families := []metrics.Family{
 		{Name: "thawr_build_info", Help: "Version of the running server; the value is always 1.", Type: metrics.Gauge,
 			Samples: []metrics.Sample{{Labels: []metrics.Label{{Name: "version", Value: s.deps.Version}}, Value: 1}}},
 		{Name: "thawr_uptime_seconds", Help: "Seconds since the server started.", Type: metrics.Gauge,
@@ -96,7 +96,16 @@ func (s *Server) collectMetrics(ctx context.Context) ([]metrics.Family, error) {
 		}},
 		{Name: "thawr_login_failures_total", Help: "Failed admin UI logins since start.", Type: metrics.Counter, Samples: one(float64(s.users.LoginFailures()))},
 		{Name: "thawr_audit_rows", Help: "Rows in the audit log.", Type: metrics.Gauge, Samples: one(float64(auditRows))},
-	}, nil
+	}
+	if s.oidc != nil {
+		r := s.oidc.Results()
+		result := func(v string, n uint64) metrics.Sample {
+			return metrics.Sample{Labels: []metrics.Label{{Name: "result", Value: v}}, Value: float64(n)}
+		}
+		families = append(families, metrics.Family{Name: "thawr_oidc_logins_total", Help: "Finished OIDC logins by result since start.",
+			Type: metrics.Counter, Samples: []metrics.Sample{result("ok", r.OK), result("refused", r.Refused), result("error", r.Error)}})
+	}
+	return families, nil
 }
 
 // staticOnlineCount counts static peers whose hub handshake is fresh.

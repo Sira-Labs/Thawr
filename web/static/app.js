@@ -332,6 +332,13 @@
     } catch (e) { $("#user-error").textContent = e.message; }
   });
 
+  // The identity provider's button, when the server has one (spec 017).
+  api("GET", "/api/v1/auth/methods").then((m) => {
+    if (!m || !m.oidc) return;
+    $("#oidc-button").textContent = `Sign in with ${m.oidc.name}`;
+    show("#oidc-login", true);
+  }).catch(() => {});
+
   // Resume an existing session, else show the login form.
   api("GET", "/api/v1/me").then(enter).catch(leave);
 })();

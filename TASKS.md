@@ -1314,7 +1314,33 @@ tree that followed. One commit each, highest severity first.
       (2026-12-29: `control.IdentityProvider`, `control.OIDCLogins`
       mapping a subject to a user and storing groups, the go-oidc
       provider in `internal/control/oidc` tested against a fake).
-      Next: S9-3 (login routes, `admin user` commands).
+      S9-3 does not fit one run either and is split: S9-3a done
+      (2026-12-31: `control.OIDCFlow` with the attempt table and its
+      limits, `/api/v1/auth/methods`, `/oidc/login`, `/oidc/callback`,
+      server wiring, the login button, the metric, the audit method).
+      Next: S9-3b (`admin user link | unlink | show | disable | enable |
+      role` with their REST routes, the disable semantics, the LOGIN
+      column and the users table's groups).
+      - S9-3a: the attempt table lives in `control.OIDCFlow`, not in the
+        handler, so the limits are tested without HTTP; the bucket and
+        the pending count are taken in one locked step, and the
+        provider is asked for the URL only after that step.
+      - S9-3a: `ErrProviderUnreachable` and `ErrProviderToken` moved to
+        `control` (the `oidc` package's names are aliases), so the
+        flow tells an outage from a refused answer without importing
+        the provider.
+      - S9-3a: a refused ID token is audited as `login.failed` with
+        method `oidc`, but a callback naming no pending attempt is not:
+        anyone can send those, and only started attempts are rate
+        limited.
+      - S9-3a: the callback answers 303 to `/`. The session cookie stays
+        `SameSite=Strict`: the browser does not send it on that
+        redirect, which follows the provider's cross-site one, but the
+        page's own `/api/v1/me` request is same-site and carries it.
+      - S9-3a: the provider's `error=` text is shown escaped, cut to 200
+        characters, since whoever sent the browser there chose it.
+      - S9-3a: the `/oidc/` prefix answers 404 on the admin socket and
+        whenever OIDC is off, instead of falling through to the UI.
       - S9-2b: a user created by OIDC gets the password hash
         `!no-password`, which no argon2id hash can equal;
         `Authenticate` refuses it after the dummy hash check, so
