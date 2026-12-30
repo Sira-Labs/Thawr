@@ -74,6 +74,9 @@ type Deps struct {
 	// Rand generates the IPv6 overlay prefix on first start; defaults
 	// to crypto/rand.
 	Rand io.Reader
+	// Getenv reads the environment (the OIDC client secret); defaults
+	// to os.Getenv.
+	Getenv func(string) string
 }
 
 // Server is the composed control server.
@@ -109,6 +112,8 @@ type Server struct {
 	paths     *control.PathTable
 	netmaps   *control.NetMapBuilder
 	relay     *relay.Server
+	// oidc runs the OIDC login button; nil without auth.oidc (spec 017).
+	oidc *control.OIDCFlow
 	// relays is the registry of standalone relay nodes (spec 016).
 	relays *control.Relays
 	// keyPeers names the peer behind a WireGuard key, for relay nodes
@@ -144,6 +149,9 @@ func New(cfg *config.Config, deps Deps) (*Server, error) {
 	}
 	if deps.Rand == nil {
 		deps.Rand = rand.Reader
+	}
+	if deps.Getenv == nil {
+		deps.Getenv = os.Getenv
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
@@ -275,6 +283,9 @@ func (s *Server) Run(ctx context.Context, reload <-chan struct{}) (err error) {
 	if err := s.buildServices(ctx); err != nil {
 		return err
 	}
+	if err := s.buildOIDC(); err != nil {
+		return err
+	}
 	stopDNS, err := s.startDNS(ctx)
 	if err != nil {
 		return err
@@ -309,6 +320,9 @@ func (s *Server) Run(ctx context.Context, reload <-chan struct{}) (err error) {
 		Users: s.users, Auth: s.users, Tokens: s.tokens, Peers: s.registry, Presence: s, Paths: s.paths, Endpoints: s.endpoints,
 		Join: s.JoinInfo(), Sessions: s.sessions, NodeAuth: s.registry, Relay: s.relay, Policy: s.policySvc, Audit: s.st.Audit(), Now: s.deps.Now,
 		Lock: s.lockSvc, Hub: hubInfo, Routes: s.routesSvc, Relays: s.relays,
+	}
+	if s.oidc != nil {
+		restDeps.OIDC = s.oidc
 	}
 	webHandler, err := api.NewREST(restDeps)
 	if err != nil {
