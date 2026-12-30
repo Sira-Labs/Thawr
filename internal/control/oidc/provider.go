@@ -147,7 +147,12 @@ func (p *Provider) Exchange(ctx context.Context, code, verifier, nonce string) (
 	if err != nil {
 		var re *oauth2.RetrieveError
 		// A 5xx is an outage at the provider, not a verdict on the code.
-		if errors.As(err, &re) && (re.Response == nil || re.Response.StatusCode < http.StatusInternalServerError) {
+		// The RetrieveError's own message carries the response body,
+		// which may hold anything; only its status and code are kept.
+		if errors.As(err, &re) {
+			if re.Response != nil && re.Response.StatusCode >= http.StatusInternalServerError {
+				return control.ExternalIdentity{}, fmt.Errorf("%w: the token endpoint answered %d", ErrUnreachable, re.Response.StatusCode)
+			}
 			return control.ExternalIdentity{}, fmt.Errorf("%w: the token endpoint refused the code (%s)", ErrBadToken, re.ErrorCode)
 		}
 		return control.ExternalIdentity{}, fmt.Errorf("%w: token request: %w", ErrUnreachable, err)
