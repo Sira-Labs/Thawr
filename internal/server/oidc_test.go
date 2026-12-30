@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // deadIssuer returns an http issuer on loopback that nothing listens on.
@@ -55,7 +56,9 @@ func TestServerStartsWithUnreachableIssuer(t *testing.T) {
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	get := func(path string) (int, string) {
 		t.Helper()
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://"+h.srv.HTTPSAddr()+path, nil)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+h.srv.HTTPSAddr()+path, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

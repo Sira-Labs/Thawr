@@ -48,7 +48,9 @@ type authMethodsOIDC struct {
 }
 
 func (h *rest) handleAuthMethods(w http.ResponseWriter, _ *http.Request) {
-	m := authMethods{Local: !h.deps.Local && h.deps.Sessions != nil}
+	// The same condition as handleLogin's, so the page never offers a
+	// form that answers 404.
+	m := authMethods{Local: !h.deps.Local && h.deps.Sessions != nil && h.deps.Auth != nil}
 	if h.oidcOn() {
 		m.OIDC = &authMethodsOIDC{Name: h.deps.OIDC.Name()}
 	}
